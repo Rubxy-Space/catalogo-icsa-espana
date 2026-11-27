@@ -1670,7 +1670,11 @@
       resultadoDelsol("<p><b>Conexión correcta.</b> " + esc(r.codigo) + (r.encontrado ? " · " + esc(r.descripcion) : " · no aparece en DELSOL") +
         " · " + esc(euros(r.precio)) + " · stock " + (r.stock == null ? "sin dato" : esc(String(r.stock))) + "</p>" +
         '<details><summary>Columnas que devuelve DELSOL</summary>' + col("Artículo", r.columnas.articulo) + col("Tarifa", r.columnas.tarifa) +
-        col("Stock", r.columnas.stock) + "<p>Filtro: " + esc(r.filtro) + (r.clave ? " · contraseña enviada " + esc(r.clave) : "") + "</p></details>");
+        col("Stock", r.columnas.stock) + "<p>Filtro: " + esc(r.filtro) + (r.clave ? " · contraseña enviada " + esc(r.clave) : "") + "</p></details>" +
+        (r.clientes ? '<details open><summary>Clientes en DELSOL</summary><p><b>Siguiente cliente:</b></p><ul>' +
+          Object.keys(r.clientes.formas).map(function (k) { return "<li><span class=\"mono\">" + esc(k) + "</span>: " + esc(r.clientes.formas[k]) + "</li>"; }).join("") +
+          "</ul><p><b>Clientes con cada número de agente:</b></p><ul>" +
+          Object.keys(r.clientes.porAgente).map(function (k) { return "<li>Agente " + esc(k) + ": " + esc(r.clientes.porAgente[k]) + "</li>"; }).join("") + "</ul></details>" : ""));
       botonesDelsol(true);
     }, function (e) { resultadoDelsol(errorDelsol(e)); botonesDelsol(true); });
   }

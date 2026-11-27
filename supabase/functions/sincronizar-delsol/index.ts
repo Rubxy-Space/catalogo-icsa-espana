@@ -235,8 +235,23 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
       await lector.api.autenticar();
       const art = await lector.buscar(T.articulo.tabla, T.articulo.codigo, codigo);
       const ps = await lector.precioYStock(codigo);
+      // clientes: qué formas de pedir «el siguiente» admite DELSOL y si cada agente de las cuentas tiene clientes
+      // (solo números de cliente y de agente, sin datos de los clientes)
+      const C = T.cliente;
+      const formas: Record<string, string> = {};
+      for (const f of [C.codigo + " > 0", C.codigo + ">0", C.codigo + " >= 1", C.codigo + " BETWEEN 578 AND 99999999"]) {
+        try { const x = await lector.api.leer(C.tabla, f); formas[f] = x ? "sí (nº " + x[C.codigo] + ")" : "no hay ninguno"; }
+        catch (e) { formas[f] = "no: " + (e instanceof Fallo ? e.detalle : (e as Error).message).slice(0, 120); }
+      }
+      const { data: ags } = await admin.from("cuentas").select("agente").neq("agente", "");
+      const porAgente: Record<string, string> = {};
+      for (const a of [...new Set(((ags || []) as Fila[]).map((x) => String(x.agente)))].filter((a) => /^\d{1,8}$/.test(a)).sort()) {
+        try { const x = await lector.api.leer(C.tabla, C.agente + " = " + a); porAgente[a] = x ? "sí, por ejemplo el cliente nº " + x[C.codigo] : "ninguno"; }
+        catch (e) { porAgente[a] = "no se ha podido mirar: " + (e instanceof Fallo ? e.detalle : (e as Error).message).slice(0, 100); }
+      }
       // solo nombres de columnas y lo justo de ese artículo 55/: nada de clientes ni de otras marcas
       return {
+        clientes: { formas, porAgente },
         codigo,
         encontrado: !!art,
         descripcion: art ? String(art[T.articulo.descripcion] ?? "") : "",
