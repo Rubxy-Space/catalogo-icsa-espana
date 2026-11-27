@@ -38,6 +38,7 @@ export const T = {
 function plano(t: unknown) { return String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
 function texto(v: unknown, max: number) { return String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max); }
 const EN_PARALELO = 4;
+const HUECOS_MAX = 400; // leyendo clientes de uno en uno: tantos números seguidos sin cliente = se acabó la lista
 const TIEMPO_MAX = 110_000; // antes del límite de la función: lo que falte se pide en otra llamada
 
 class Fallo extends Error {
@@ -133,16 +134,19 @@ export function clienteDelsol(cfg: ConfigDelsol, pedir: typeof fetch = fetch) {
       const r = await pedir(cfg.url + "/admin/LeerRegistro/" + encodeURIComponent(cfg.ejercicio) + "/" + tabla + "/" + encodeURIComponent(filtro), {
         headers: { Authorization: "Bearer " + token },
       });
-      const d = await r.json().catch(() => null);
+      const txt = await r.text().catch(() => "");
+      let d: Datos | null = null;
+      try { d = JSON.parse(txt); } catch { d = null; }
       const respuesta = String((d && d.respuesta) || "");
       if (r.status === 401 || /unauthorized/i.test(respuesta)) { token = ""; continue; } // token caducado: se pide otro
-      if (r.ok && respuesta === "OK" && Array.isArray(d.resultado)) {
+      if (r.ok && d && respuesta === "OK" && Array.isArray(d.resultado)) {
         const fila: Fila = {};
-        for (const c of d.resultado) fila[String(c.columna)] = c.dato;
+        for (const c of d.resultado as { columna: string; dato: unknown }[]) fila[String(c.columna)] = c.dato;
         return fila;
       }
       if (r.ok || r.status === 404) return null; // sin registro con ese filtro
-      throw new Fallo("delsol", 502, tabla + ": " + (respuesta || r.status));
+      // lo que diga DELSOL, para saber por qué (es un mensaje de error, no lleva datos)
+      throw new Fallo("delsol", 502, tabla + ": " + (respuesta || r.status + " " + txt.replace(/\s+/g, " ").slice(0, 160)));
     }
     throw new Fallo("delsol-login", 502, "token rechazado");
   }
@@ -295,6 +299,9 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
     const api = clienteDelsol(cfg, pedir);
     await api.autenticar();
     const C = T.cliente;
+    // «mayor»: CODCLI > último (el siguiente cliente en una llamada). Si DELSOL no lo admite, «igual»: CODCLI = n de
+    // uno en uno (en grupos), hasta HUECOS_MAX números seguidos sin cliente.
+    let modo = b.modo === "igual" ? "igual" : "mayor", huecos = Math.max(0, Number(b.huecos) || 0);
     let ultimo = desde, leidos = 0, fin = false, lote: Fila[] = [];
     async function guardar() {
       if (!lote.length) return;
@@ -302,20 +309,40 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
       if (error) throw error;
       lote = [];
     }
-    while (Date.now() - t0 < TIEMPO_MAX) {
-      const f = await api.leer(C.tabla, C.codigo + " > " + ultimo);
-      if (!f) { fin = true; break; }
-      const cod = Number(f[C.codigo]);
-      if (!Number.isInteger(cod) || cod <= ultimo) throw new Fallo("delsol-orden", 502, "CODCLI " + f[C.codigo] + " después de " + ultimo);
+    function aFila(f: Fila, cod: number): Fila {
       const fila = {
         codigo: String(cod), nombre: texto(f[C.nombre], 120), comercial: texto(f[C.comercial], 120), contacto: texto(f[C.contacto], 120),
         telefono: texto(f[C.telefono], 60), email: texto(f[C.email], 120), poblacion: texto(f[C.poblacion], 80), provincia: texto(f[C.provincia], 80),
         agente: /^\d{1,10}$/.test(String(f[C.agente] ?? "")) && Number(f[C.agente]) > 0 ? String(Number(f[C.agente])) : "", leido: inicio,
       } as Fila;
       fila.busca = plano([fila.nombre, fila.comercial, fila.codigo, fila.poblacion, fila.provincia].join(" "));
-      lote.push(fila);
+      return fila;
+    }
+    while (Date.now() - t0 < TIEMPO_MAX) {
+      if (modo === "mayor") {
+        let f: Fila | null;
+        try {
+          f = await api.leer(C.tabla, C.codigo + " > " + ultimo);
+        } catch (e) {
+          if (e instanceof Fallo && e.codigo === "delsol" && leidos === 0 && ultimo === desde) { modo = "igual"; continue; }
+          throw e;
+        }
+        if (!f) { fin = true; break; }
+        const cod = Number(f[C.codigo]);
+        if (!Number.isInteger(cod) || cod <= ultimo) { modo = "igual"; continue; } // no vienen en orden: de uno en uno
+        lote.push(aFila(f, cod)); ultimo = cod; leidos++;
+      } else {
+        const nums = Array.from({ length: EN_PARALELO * 2 }, (_, i) => ultimo + 1 + i);
+        const filas = await Promise.all(nums.map((n) => api.leer(C.tabla, C.codigo + " = " + n)));
+        for (let i = 0; i < nums.length; i++) {
+          const f = filas[i];
+          if (f && Number(f[C.codigo]) === nums[i]) { lote.push(aFila(f, nums[i])); leidos++; huecos = 0; } else huecos++;
+          ultimo = nums[i];
+          if (huecos >= HUECOS_MAX) { fin = true; break; }
+        }
+        if (fin) break;
+      }
       if (lote.length >= 50) await guardar();
-      ultimo = cod; leidos++;
     }
     await guardar();
     if (fin) {
@@ -327,7 +354,7 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
       fin: new Date().toISOString(), por: String(ceo.email), leidos, errores: 0,
       mensaje: "clientes" + (fin ? "" : " (sigue desde el " + ultimo + ")"),
     });
-    return { leidos, siguiente: fin ? null : ultimo, inicio };
+    return { leidos, siguiente: fin ? null : ultimo, inicio, modo, huecos };
   };
 
   return async function (req: Request): Promise<Response> {
