@@ -75,7 +75,7 @@ permisos por defecto en las tablas nuevas, y la función del panel (rol `service
 
 7. **Conectar la web.** En Project Settings › API Keys, copia la «Project URL» y la «Publishable key» (o la «anon
    public» de las claves antiguas) en `assets/config-cuentas.js`. **Nunca** la «secret key» ni la «service_role».
-8. **Probar.** Abre http://localhost:8125, entra con tu usuario de CEO, ve a «Panel CEO» › «Nuevo comercial» y prueba
+8. **Probar.** Abre http://localhost:8125, entra con tu usuario de CEO, ve a «Panel CEO» › «Nueva cuenta» y prueba
    a entrar con esa cuenta en otra ventana privada.
 
 ## Cosas que saber del plan gratuito

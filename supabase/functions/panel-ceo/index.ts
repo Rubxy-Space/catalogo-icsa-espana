@@ -15,7 +15,9 @@ type Datos = Record<string, unknown>;
 
 const BLOQUEO = "876000h"; // unos cien años: bloqueada hasta que el CEO la desbloquee
 const LIMITES: Record<string, number> = { nombre: 60, telefono: 20, email: 90, zona: 80, agente: 8, notas: 500 };
-const EDITABLES = ["nombre", "telefono", "email", "zona", "agente", "notas", "rol", "estado"];
+const EDITABLES = ["nombre", "telefono", "email", "zona", "agente", "clienteDelsol", "notas", "rol", "estado"];
+// comercial de Sebalcab, representante (agencia externa), cliente (compra solo para sí) y CEO
+const ROLES = ["comercial", "representante", "cliente", "ceo"];
 const RE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 class Fallo extends Error {
@@ -30,6 +32,7 @@ function aCuenta(f: Fila) {
     id: f.id, email: f.email, rol: f.rol, estado: f.estado, nombre: f.nombre, telefono: f.telefono, zona: f.zona,
     agente: f.agente, notas: f.notas, creada: f.creada, creadaPor: f.creada_por, revisada: f.revisada || "",
     revisadaPor: f.revisada_por, ultimoAcceso: f.ultimo_acceso || "", claveProvisional: !!f.clave_provisional,
+    clienteDelsol: f.cliente_delsol || "",
   };
 }
 
@@ -44,7 +47,8 @@ function claveProvisional(): string {
   }
 }
 
-// valida y limpia los campos que llegan del panel; con «completa», nombre, teléfono y correo son obligatorios
+// valida y limpia los campos que llegan del panel; con «completa», nombre, teléfono y correo son obligatorios.
+// Devuelve los nombres de columna (clienteDelsol -> cliente_delsol)
 function limpiar(d: Datos, completa: boolean): Record<string, string> {
   const out: Record<string, string> = {};
   for (const k of EDITABLES) {
@@ -56,9 +60,10 @@ function limpiar(d: Datos, completa: boolean): Record<string, string> {
     if (k === "telefono" && v.replace(/\D/g, "").length < 9) throw new Fallo("datos");
     if (k === "nombre" && !v) throw new Fallo("datos");
     if (k === "agente" && !/^\d*$/.test(v)) throw new Fallo("datos");
-    if (k === "rol" && v !== "comercial" && v !== "ceo") throw new Fallo("datos");
+    if (k === "clienteDelsol" && !/^\d{0,10}$/.test(v)) throw new Fallo("datos");
+    if (k === "rol" && !ROLES.includes(v)) throw new Fallo("datos");
     if (k === "estado" && v !== "activa" && v !== "bloqueada") throw new Fallo("datos");
-    out[k] = v;
+    out[k === "clienteDelsol" ? "cliente_delsol" : k] = v;
   }
   if (completa && (!out.nombre || !out.telefono || !out.email)) throw new Fallo("datos");
   return out;
@@ -125,8 +130,9 @@ export function crearManejador(admin: any, origenes: string[]) {
       const { data: u, error } = await admin.auth.admin.createUser({ email: d.email, password: clave, email_confirm: true });
       errorDeAuth(error);
       const fila0 = {
-        id: u.user.id, email: d.email, rol: d.rol === "ceo" ? "ceo" : "comercial", estado: "activa", nombre: d.nombre,
-        telefono: d.telefono, zona: d.zona || "", agente: d.agente || "", notas: d.notas || "", creada_por: String(ceo.email),
+        id: u.user.id, email: d.email, rol: ROLES.includes(d.rol) ? d.rol : "comercial", estado: "activa", nombre: d.nombre,
+        telefono: d.telefono, zona: d.zona || "", agente: d.agente || "", cliente_delsol: d.cliente_delsol || "", notas: d.notas || "",
+        creada_por: String(ceo.email),
         clave_provisional: true,
       };
       const r = await admin.from("cuentas").insert(fila0).select("*").single();

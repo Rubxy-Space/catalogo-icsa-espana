@@ -224,7 +224,8 @@
     };
     CAMPOS.forEach(function (f) { if (cliente[f.id]) o.c[f.id] = cliente[f.id]; });
     // con la sesión abierta, el pedido lleva quién lo ha hecho (nombre, usuario y código de agente en FactuSOL)
-    if (yoCta) { o.r = { n: yoCta.nombre, m: CU.usuario(yoCta.email) }; if (yoCta.agente) o.r.a = yoCta.agente; }
+    if (yoCta) { o.r = { n: yoCta.nombre, m: CU.usuario(yoCta.email), t: yoCta.rol }; if (yoCta.agente) o.r.a = yoCta.agente; }
+    if (esCliente()) { o.c.e = yoCta.nombre; if (yoCta.clienteDelsol) o.c.k = yoCta.clienteDelsol; }
     var txt = JSON.stringify(o);
     var cod = codigoControl(txt);
     var enlace = location.origin + location.pathname + "#/pedido/" + b64Cod(txt) + "/" + cod;
@@ -241,14 +242,17 @@
     var uds = pd.o.i.reduce(function (s, x) { return s + x[1]; }, 0);
     var cuerpo = "Pedido desde el Catálogo General ICSA España\n\n" +
       "Número: " + pd.o.n + "\nCliente: " + pd.o.c.e + " (" + pd.o.c.p + ", " + pd.o.c.t + ")\n" +
-      (pd.o.r ? "Comercial: " + pd.o.r.n + "\n" : "") +
+      (pd.o.r ? etiquetaAutor(pd.o.r.t) + ": " + pd.o.r.n + "\n" : "") +
       "Referencias: " + pd.o.i.length + " (" + uds + (uds === 1 ? " unidad" : " unidades") + ")\n\n" +
       "Pedido completo, tal y como se hizo en el catálogo:\n" + pd.enlace + "\n\n" +
       "Código de control: " + pd.control + "\n\n" +
       "El pedido válido es el del enlace. Si se cambia el texto de este correo, el pedido no cambia.\n";
     return "mailto:icsa@sebalcab.es?subject=" + encodeURIComponent("Pedido " + pd.o.n + " · " + pd.o.c.e) + "&body=" + encodeURIComponent(cuerpo);
   }
+  // una cuenta de cliente compra siempre para sí misma: su empresa no se cambia en el pedido
+  function esCliente() { return !!(yoCta && yoCta.rol === "cliente"); }
   function validarCliente() {
+    if (esCliente()) cliente.e = yoCta.nombre;
     var errores = [];
     CAMPOS.forEach(function (f) {
       var v = (cliente[f.id] || "").trim();
@@ -290,16 +294,19 @@
         "</div>" +
         '<div class="item__desc">' + esc(x.titulo) + "<br>" + esc(x.desc) + "</div></div>";
     }).join("") +
-      '<form class="datos" id="form-pedido" novalidate>' + (yoCta
+      '<form class="datos" id="form-pedido" novalidate>' + (esCliente()
+        ? '<div class="datos__cabeza"><h3 class="lista__sub">Pedido para ' + esc(yoCta.nombre) + "</h3></div>"
+        : yoCta
         ? '<div class="datos__cabeza"><h3 class="lista__sub">Datos del cliente</h3>' +
           (CAMPOS.some(function (f) { return cliente[f.id]; }) ? '<button class="enlace" type="button" data-otro-cliente>Otro cliente</button>' : "") + "</div>"
         : '<h3 class="lista__sub">Tus datos</h3>') +
       CAMPOS.map(function (f) {
-        var v = esc(cliente[f.id] || "");
+        var fijo = f.id === "e" && esCliente();
+        var v = esc(fijo ? yoCta.nombre : cliente[f.id] || "");
         var etiqueta = '<label for="cli-' + f.id + '">' + esc(f.t) + (f.obl ? "" : ' <span class="opcional">(opcional)</span>') + "</label>";
         var control = f.tipo === "area"
           ? '<textarea id="cli-' + f.id + '" data-cli="' + f.id + '" maxlength="' + f.max + '" rows="3" placeholder="Plazo, dirección de entrega u otra indicación">' + v + "</textarea>"
-          : '<input id="cli-' + f.id + '" data-cli="' + f.id + '" type="' + f.tipo + '" maxlength="' + f.max + '" autocomplete="' + f.ac + '"' + (f.obl ? " required" : "") + ' aria-describedby="err-' + f.id + '" value="' + v + '">';
+          : '<input id="cli-' + f.id + '" data-cli="' + f.id + '" type="' + f.tipo + '" maxlength="' + f.max + '" autocomplete="' + f.ac + '"' + (f.obl ? " required" : "") + (fijo ? " readonly" : "") + ' aria-describedby="err-' + f.id + '" value="' + v + '">';
         return '<div class="campo campo--pedido">' + etiqueta + control + '<span class="campo__error" id="err-' + f.id + '" aria-live="polite"></span></div>';
       }).join("") + "</form>" +
       (pedidoHecho ? '<div class="pedido-hecho" role="status"><p><b>Pedido ' + esc(pedidoHecho.o.n) + " preparado.</b>" +
@@ -1116,7 +1123,7 @@
       (ok ? '<p class="sello sello--ok">' + ICO.hecho + "<span>Código de control correcto: <b>" + esc(ctrl) + "</b>. El pedido es el mismo que se hizo en el catálogo.</span></p>"
         : '<p class="sello sello--mal">' + ICO.aviso + "<span>El código de control no coincide: el enlace se ha modificado después de hacer el pedido. Pide que lo vuelvan a enviar desde el catálogo.</span></p>") +
       '<dl class="pedido__datos">' + dato("Empresa", o.c.e) + dato("Contacto", o.c.p) + dato("Teléfono", o.c.t) + dato("Correo", o.c.m) + dato("Fecha", o.f) +
-      (o.r ? dato("Comercial", o.r.n + (o.r.a ? " (agente " + o.r.a + ")" : "")) : "") + "</dl>" +
+      (o.r ? dato(etiquetaAutor(o.r.t), o.r.n + (o.r.a ? " (agente " + o.r.a + ")" : "")) : "") + (o.c.k ? dato("Cliente en DELSOL", o.c.k) : "") + "</dl>" +
       (o.c.o ? '<div class="pedido__obs"><h2>Observaciones</h2><p>' + esc(o.c.o) + "</p></div>" : "") +
       '<div class="tabla-caja"><table class="tabla"><thead><tr><th scope="col"><span class="oculto">Foto</span></th><th scope="col">Código</th><th scope="col">Producto</th><th scope="col">Detalle</th><th scope="col" class="num">Cantidad</th></tr></thead><tbody>' +
       filas + '</tbody><tfoot><tr><td colspan="4">' + o.i.length + (o.i.length === 1 ? " referencia" : " referencias") + '</td><td class="num"><b>' + uds + "</b></td></tr></tfoot></table></div>" +
@@ -1152,7 +1159,9 @@
   var ESTADOS = { activa: "Activa", bloqueada: "Bloqueada" };
   var ORDEN_ESTADO = { activa: 0, bloqueada: 1 };
   var NOMBRE_FILTRO = { todas: "Total", activa: "Activas", bloqueada: "Bloqueadas" };
-  var ROLES = { comercial: "Comercial", ceo: "CEO" };
+  var ROLES = { comercial: "Comercial", representante: "Representante", cliente: "Cliente", ceo: "CEO" };
+  // quién hizo el pedido, según su rol (en el correo y en la página del pedido)
+  function etiquetaAutor(rol) { return rol === "cliente" ? "Cliente con cuenta" : rol === "representante" ? "Representante" : rol === "ceo" ? "CEO" : "Comercial"; }
   var F = {
     nombre: { t: "Nombre y apellidos", obl: true, ac: "name", max: 60 },
     telefono: { t: "Teléfono", obl: true, tipo: "tel", ac: "tel", max: 20 },
@@ -1160,7 +1169,9 @@
     clave: { t: "Contraseña", obl: true, tipo: "password", ac: "new-password", max: 72, min: 8, ayuda: "Al menos 8 caracteres." },
     zona: { t: "Zona", max: 80, ayuda: "Provincias o clientes que lleva, por ejemplo «Asturias y León»." },
     agente: { t: "Código de agente en FactuSOL", max: 8, num: true, ayuda: "El de su ficha de agente. Se usará cuando el catálogo se conecte con FactuSOL." },
-    rol: { t: "Rol", sinOpcional: true, tipo: "select", ops: [["comercial", "Comercial"], ["ceo", "CEO (entra en este panel)"]] },
+    rol: { t: "Rol", sinOpcional: true, tipo: "select", ops: [["comercial", "Comercial de Sebalcab (ve todos los clientes)"], ["representante", "Representante (ve solo sus clientes)"],
+      ["cliente", "Cliente (compra solo para sí)"], ["ceo", "CEO (entra en este panel)"]] },
+    clienteDelsol: { t: "Código de cliente en DELSOL", max: 10, num: true, ayuda: "Solo para cuentas de cliente: sus pedidos van siempre a este cliente." },
     notas: { t: "Notas internas", tipo: "area", max: 500, ayuda: "Solo las ve el CEO." }
   };
   function spec(k, opc) { var s = { k: k }, f = F[k], x; for (x in f) s[x] = f[x]; for (x in opc || {}) s[x] = opc[x]; return s; }
@@ -1170,7 +1181,7 @@
     contacto: [spec("nombre"), spec("telefono")],
     clave: [spec("clave", { id: "actual", t: "Contraseña actual", ac: "current-password", ayuda: "", min: 0 }), spec("clave", { id: "nueva", t: "Contraseña nueva" })],
     ficha: [spec("nombre"), spec("telefono"), spec("email", { ancho: true, ac: "off", ayuda: "Con el que entra: una palabra sin espacios, como «juanperez». Si prefiere entrar con su correo, escribe el correo." }),
-      spec("zona", { ancho: true }), spec("agente"), spec("rol"), spec("notas", { ancho: true })]
+      spec("zona", { ancho: true }), spec("agente"), spec("rol"), spec("clienteDelsol"), spec("notas", { ancho: true })]
   };
   SPEC.nueva = SPEC.ficha;
   var MSG = {
@@ -1341,7 +1352,7 @@
   function rutaCuentas(seg, params) {
     marcarNav("__ninguna");
     if (!CU.disponible) {
-      paginaAviso("El acceso del equipo comercial aún no está activo", "Mientras tanto, el catálogo se puede consultar sin entrar.", '<a class="boton" href="#/">Volver al catálogo</a>');
+      paginaAviso("El acceso con cuenta aún no está activo", "Mientras tanto, el catálogo se puede consultar sin entrar.", '<a class="boton" href="#/">Volver al catálogo</a>');
       return;
     }
     var t = turno;
@@ -1366,7 +1377,7 @@
     app.innerHTML = '<div class="envoltura pagina acceso"><div class="acceso__rejilla">' +
       '<section class="acceso__caja" aria-labelledby="t-catalogo"><h1 id="t-catalogo" class="acceso__titulo">Catálogo General <span>ICSA España</span></h1>' +
       '<p class="solo-pro">' + ICO.maletin + "<span>Venta exclusivamente a profesionales</span></p>" +
-      '<p class="portada__texto">Acceso del equipo comercial de SBC Grupo Sebalcab: cilindros, cerraduras, cierrapuertas, antipánicos y candados con su foto real, sus medidas y su código.</p>' +
+      '<p class="portada__texto">Acceso de comerciales, representantes y clientes de SBC Grupo Sebalcab: cilindros, cerraduras, cierrapuertas, antipánicos y candados con su foto real, sus medidas y su código.</p>' +
       avisoDemo(true) +
       '<form class="form-cta acceso__form" data-cta-form="entrar" data-volver="' + esc(volverSeguro(volver)) + '" novalidate aria-labelledby="t-entrar">' +
       '<h2 id="t-entrar">Entrar</h2>' +
@@ -1375,7 +1386,7 @@
       '<details class="olvido"><summary>¿Has olvidado la contraseña?</summary><p>Pide a la dirección una contraseña provisional. ' +
       "Después podrás cambiarla en «Mi cuenta».</p></details></section>" +
       '<aside class="acceso__alta" aria-labelledby="t-alta"><h2 id="t-alta">¿Aún no tienes cuenta?</h2>' +
-      "<p>Las cuentas del equipo comercial las crea la dirección de Sebalcab desde su panel. Pídele la tuya: te dará una contraseña provisional para entrar la primera vez.</p>" +
+      "<p>Las cuentas las crea la dirección de Sebalcab desde su panel. Pídele la tuya: te dará una contraseña provisional para entrar la primera vez.</p>" +
       '<ul class="lista-ok"><li>' + ICO.hecho + "<span>Todo el catálogo con foto real, medidas y código.</span></li><li>" + ICO.hecho +
       "<span>Pedidos con los datos del cliente y tu nombre.</span></li></ul></aside></div></div>";
   }
@@ -1405,7 +1416,7 @@
     document.title = (prov ? "Pon tu contraseña" : "Mi cuenta") + " · Catálogo General ICSA España";
     var dato = function (t, v, vacio) { return "<div><dt>" + t + "</dt><dd>" + (v ? esc(v) : '<span class="fuera">' + (vacio || "Sin indicar") + "</span>") + "</dd></div>"; };
     app.innerHTML = '<div class="envoltura pagina cuenta">' +
-      '<div class="ceo__cabeza"><div><p class="ceo__rol">' + (c.rol === "ceo" ? ICO.escudo + "CEO" : ICO.maletin + "Equipo comercial") + "</p>" +
+      '<div class="ceo__cabeza"><div><p class="ceo__rol">' + (c.rol === "ceo" ? ICO.escudo + "CEO" : ICO.maletin + esc(ROLES[c.rol] || "Comercial")) + "</p>" +
       "<h1>" + esc(c.nombre) + '</h1><p class="pagina__sub">Usuario: ' + esc(CU.usuario(c.email)) + "</p></div>" +
       '<div class="ceo__acciones">' + (c.rol === "ceo" ? '<a class="boton" href="#/ceo">' + ICO.escudo + "Panel CEO</a>" : "") +
       '<button class="boton boton--sec" type="button" data-cta-salir>' + ICO.salir + "Salir</button></div></div>" + avisoDemo() +
@@ -1497,7 +1508,7 @@
   }
   // pestañas del panel CEO
   function navCeo(actual) {
-    return '<nav class="ceo__nav" aria-label="Secciones del panel CEO">' + [["", "Equipo comercial"], ["pedidos", "Pedidos"], ["productos", "Productos"]].map(function (x) {
+    return '<nav class="ceo__nav" aria-label="Secciones del panel CEO">' + [["", "Cuentas"], ["pedidos", "Pedidos"], ["productos", "Productos"]].map(function (x) {
       return '<a href="#/ceo' + (x[0] ? "/" + x[0] : "") + '"' + (x[0] === actual ? ' aria-current="page"' : "") + ">" + x[1] + "</a>";
     }).join("") + "</nav>";
   }
@@ -1538,7 +1549,7 @@
     return cab + '<div class="tabla-caja"><table class="tabla tabla--cuentas"><thead><tr><th scope="col">Nombre</th><th scope="col">Teléfono</th>' +
       '<th scope="col">Zona</th><th scope="col">Agente FactuSOL</th><th scope="col">Estado</th><th scope="col">Último acceso</th><th scope="col">Acceso</th></tr></thead><tbody>' +
       l.map(function (c) {
-        return '<tr><td><a class="celda-nombre" href="#/ceo/cuenta/' + c.id + '"><b>' + esc(c.nombre) + "</b>" + (c.rol === "ceo" ? ' <span class="etiqueta">CEO</span>' : "") +
+        return '<tr><td><a class="celda-nombre" href="#/ceo/cuenta/' + c.id + '"><b>' + esc(c.nombre) + "</b>" + (c.rol !== "comercial" ? ' <span class="etiqueta">' + esc(ROLES[c.rol] || c.rol) + "</span>" : "") +
           "<small>" + esc(CU.usuario(c.email)) + "</small></a></td><td>" + telHTML(c.telefono) + "</td>" +
           "<td>" + sin(c.zona, "Sin indicar") + '</td><td class="mono">' + sin(c.agente, "Sin asignar") + "</td><td>" + pastilla(c.estado) + "</td>" +
           "<td>" + (c.ultimoAcceso ? '<span title="' + esc(fecha(c.ultimoAcceso, true)) + '">' + esc(haceCuanto(c.ultimoAcceso)) + "</span>" : '<span class="fuera">Nunca</span>') + "</td>" +
@@ -1559,11 +1570,11 @@
       document.title = "Panel CEO · Catálogo General ICSA España";
       app.innerHTML = '<div class="envoltura pagina ceo">' +
         cabezaCeo("Panel CEO", "Quién entra en el Catálogo General ICSA España, qué pedidos se hacen y qué productos se ven.",
-          '<a class="boton" href="#/ceo/nueva">' + ICO.mas + "Nuevo comercial</a>" +
+          '<a class="boton" href="#/ceo/nueva">' + ICO.mas + "Nueva cuenta</a>" +
           '<button class="boton boton--sec" type="button" data-cta-csv>' + ICO.descargar + "Exportar CSV</button>") + navCeo("") +
         avisoDemo().replace("</span></p>", ' <button class="enlace" type="button" data-cta-reiniciar>Volver a las cuentas de prueba iniciales</button></span></p>') +
         resumenHTML(contarCuentas(l)) +
-        '<section class="ceo__bloque" aria-labelledby="t-todas"><h2 id="t-todas">Cuentas del equipo comercial</h2>' +
+        '<section class="ceo__bloque" aria-labelledby="t-todas"><h2 id="t-todas">Cuentas</h2>' +
         '<div class="ceo__filtros"><div class="campo campo--pedido"><label for="ceo-q">Buscar una cuenta</label>' +
         '<input id="ceo-q" type="search" data-cta-buscar autocomplete="off" placeholder="Nombre, usuario, teléfono, zona o agente" value="' + esc(estCeo.q) + '"></div></div>' +
         '<div id="ceo-tabla">' + tablaCuentasHTML() + "</div></section>" +
@@ -1643,7 +1654,7 @@
       '<button class="boton" type="button" data-copiar="' + esc(prov) + '">' + ICO.copiar + "Copiar</button></div>";
   }
   var FS_FICHA = ['<fieldset><legend>Comercial</legend><div class="form-rejilla">', ["nombre", "telefono", "email"],
-    '<fieldset><legend>En Sebalcab</legend><div class="form-rejilla">', ["zona", "agente", "rol", "notas"]];
+    '<fieldset><legend>En Sebalcab</legend><div class="form-rejilla">', ["zona", "agente", "rol", "clienteDelsol", "notas"]];
   function bloquesFicha(L, d, pre) {
     return FS_FICHA[0] + campos(porClave(L, FS_FICHA[1]), d, pre) + "</div></fieldset>" +
       FS_FICHA[2] + campos(porClave(L, FS_FICHA[3]), d, pre) + "</div></fieldset>";
@@ -1677,9 +1688,9 @@
     }).catch(errorVista);
   }
   function nuevaCeo() {
-    document.title = "Nuevo comercial · Panel CEO · Catálogo General ICSA España";
-    app.innerHTML = '<div class="envoltura pagina ceo"><nav class="migas" aria-label="Ruta"><a href="#/ceo">Panel CEO</a> › Nuevo comercial</nav>' +
-      cabezaCeo("Nuevo comercial", "La cuenta queda activa con una contraseña provisional, que verás al crearla.", "") + avisoDemo() +
+    document.title = "Nueva cuenta · Panel CEO · Catálogo General ICSA España";
+    app.innerHTML = '<div class="envoltura pagina ceo"><nav class="migas" aria-label="Ruta"><a href="#/ceo">Panel CEO</a> › Nueva cuenta</nav>' +
+      cabezaCeo("Nueva cuenta", "La cuenta queda activa con una contraseña provisional, que verás al crearla.", "") + avisoDemo() +
       '<form class="form-cta form-cta--medio" data-cta-form="nueva" novalidate>' + bloquesFicha(SPEC.nueva, { rol: "comercial" }, "nu") +
       '<p class="form-error" role="alert" hidden></p><div class="form-acciones"><button class="boton" type="submit">Crear la cuenta</button><a href="#/ceo">Cancelar</a></div></form></div>';
   }
@@ -1767,14 +1778,14 @@
       (estPed.com || estPed.q.trim() ? ' <button class="enlace" type="button" data-ped-todos>Ver todos</button>' : "") + "</p>";
     if (!pedidosLista.length) return '<p class="vacio">Todavía no hay pedidos. Aparecen aquí en cuanto un comercial envía uno desde el catálogo.</p>';
     if (!l.length) return cab + '<p class="vacio">Ningún pedido con ese filtro.</p>';
-    return cab + '<div class="tabla-caja"><table class="tabla tabla--cuentas"><thead><tr><th scope="col">Pedido</th><th scope="col">Fecha</th><th scope="col">Comercial</th>' +
+    return cab + '<div class="tabla-caja"><table class="tabla tabla--cuentas"><thead><tr><th scope="col">Pedido</th><th scope="col">Fecha</th><th scope="col">Hecho por</th>' +
       '<th scope="col">Cliente</th><th scope="col">Artículos</th><th scope="col">Estado</th></tr></thead><tbody>' +
       l.map(function (x) {
         var c = x.cliente || {};
         return '<tr><td><a class="mono" href="' + enlacePedido(x) + '">' + esc(x.numero) + "</a></td>" +
           '<td><span title="' + esc(fecha(x.creado, true)) + '">' + esc(haceCuanto(x.creado)) + "</span></td>" +
-          "<td><b>" + esc(x.comercial || CU.usuario(x.usuario)) + "</b><small>" + esc(CU.usuario(x.usuario)) + (x.agente ? " · agente " + esc(x.agente) : "") + "</small></td>" +
-          "<td>" + esc(c.e || "") + "<small>" + esc([c.p, c.t].filter(Boolean).join(" · ")) + "</small></td>" +
+          "<td><b>" + esc(x.comercial || CU.usuario(x.usuario)) + "</b><small>" + esc(ROLES[x.rol] || "Comercial") + (x.agente ? " · agente " + esc(x.agente) : "") + "</small></td>" +
+          "<td>" + esc(c.e || "") + "<small>" + esc([x.cliente_delsol ? "DELSOL " + x.cliente_delsol : "", c.p, c.t].filter(Boolean).join(" · ")) + "</small></td>" +
           "<td>" + esc(articulosPed(x)) + "</td><td>" + pastillaPed(x) + "</td></tr>";
       }).join("") + "</tbody></table></div>";
   }
@@ -1797,20 +1808,20 @@
           return '<li><div class="resumen__item"><strong>' + x[0] + "</strong><span>" + x[1] + "</span></div></li>";
         }).join("") + "</ul>" +
         '<section class="ceo__bloque" aria-labelledby="t-pedidos"><h2 id="t-pedidos">Pedidos</h2>' +
-        '<div class="ceo__filtros ceo__filtros--fila"><div class="campo campo--pedido"><label for="ped-com">Comercial</label><select id="ped-com" data-ped-com>' +
+        '<div class="ceo__filtros ceo__filtros--fila"><div class="campo campo--pedido"><label for="ped-com">Hecho por</label><select id="ped-com" data-ped-com>' +
         '<option value="">Todos</option>' + Object.keys(coms).sort(function (a, b) { return coms[a].localeCompare(coms[b], "es"); }).map(function (u) {
           return '<option value="' + esc(u) + '"' + (u === estPed.com ? " selected" : "") + ">" + esc(coms[u]) + "</option>";
         }).join("") + "</select></div>" +
-        '<div class="campo campo--pedido"><label for="ped-q">Buscar</label><input id="ped-q" type="search" data-ped-q autocomplete="off" placeholder="Número, cliente, comercial o código" value="' + esc(estPed.q) + '"></div></div>' +
+        '<div class="campo campo--pedido"><label for="ped-q">Buscar</label><input id="ped-q" type="search" data-ped-q autocomplete="off" placeholder="Número, cliente, quién lo hizo o código" value="' + esc(estPed.q) + '"></div></div>' +
         '<div id="ped-tabla">' + tablaPedidosHTML() + "</div></section></div>";
     }).catch(errorVista);
   }
   function exportarPedidosCSV() {
     var l = pedidosFiltrados();
-    descargarCSV("pedidos", [["Número", "Fecha", "Comercial", "Usuario", "Agente", "Empresa", "Contacto", "Teléfono", "Correo", "Observaciones",
+    descargarCSV("pedidos", [["Número", "Fecha", "Hecho por", "Rol", "Usuario", "Agente", "Cliente en DELSOL", "Empresa", "Contacto", "Teléfono", "Correo", "Observaciones",
       "Referencias", "Unidades", "Artículos (código x cantidad)", "Estado", "Nº en DELSOL"]].concat(l.map(function (x) {
       var c = x.cliente || {};
-      return [x.numero, fecha(x.creado, true), x.comercial, CU.usuario(x.usuario), x.agente, c.e, c.p, c.t, c.m, c.o, x.referencias, x.unidades,
+      return [x.numero, fecha(x.creado, true), x.comercial, ROLES[x.rol] || "Comercial", CU.usuario(x.usuario), x.agente, x.cliente_delsol, c.e, c.p, c.t, c.m, c.o, x.referencias, x.unidades,
         (x.lineas || []).map(function (li) { return li[0] + " x " + li[1]; }).join(" | "), EST_PED[x.estado] || x.estado, x.delsol_numero];
     })));
     avisar("CSV con " + l.length + (l.length === 1 ? " pedido" : " pedidos"));

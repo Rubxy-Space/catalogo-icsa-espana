@@ -105,10 +105,11 @@
   if (MODO === "supabase") { modoSupabase(); return; }
   if (MODO !== "demo") return; // sin servidor configurado y fuera de local: las pantallas de cuentas no se muestran
 
-  // v3: comerciales con usuario (la v1 eran cuentas de clientes y la v2 entraba con correo; se descartan)
-  var CLAVE_DATOS = "icsa-cuentas-demo-v3", CLAVE_SESION = "icsa-sesion-demo-v3";
-  try { ["v1", "v2"].forEach(function (v) { localStorage.removeItem("icsa-cuentas-demo-" + v); localStorage.removeItem("icsa-sesion-demo-" + v); }); } catch (e) { /* sin almacenamiento */ }
-  var EDITABLES = ["nombre", "telefono", "email", "zona", "agente", "notas", "rol", "estado"];
+  // v4: con representantes y clientes (las versiones anteriores se descartan)
+  var CLAVE_DATOS = "icsa-cuentas-demo-v4", CLAVE_SESION = "icsa-sesion-demo-v4";
+  try { ["v1", "v2", "v3"].forEach(function (v) { localStorage.removeItem("icsa-cuentas-demo-" + v); localStorage.removeItem("icsa-sesion-demo-" + v); }); } catch (e) { /* sin almacenamiento */ }
+  var EDITABLES = ["nombre", "telefono", "email", "zona", "agente", "clienteDelsol", "notas", "rol", "estado"];
+  var ROLES = ["comercial", "representante", "cliente", "ceo"];
   var PROPIOS = ["nombre", "telefono"]; // lo que un comercial puede cambiar de su propia cuenta
 
   function fallo(codigo, msg, detalle) { var e = new Error(msg || codigo); e.codigo = codigo; e.detalle = detalle || ""; return Promise.reject(e); }
@@ -154,9 +155,9 @@
   var SEMILLA = [
     { email: "ceo@demo.local", clave: "ceo-demo-2026", rol: "ceo", estado: "activa", nombre: "Dirección (cuenta de prueba)", telefono: "985 016 946", zona: "Toda España", dias: 200 },
     { email: "comercial1@" + DOMINIO, clave: "comercial-demo-2026", rol: "comercial", estado: "activa", nombre: "Comercial de prueba 1", telefono: "600 000 001", zona: "Asturias", agente: "1", dias: 180, acceso: 0 },
-    { email: "comercial2@" + DOMINIO, clave: "comercial-demo-2026", rol: "comercial", estado: "activa", nombre: "Comercial de prueba 2", telefono: "600 000 002", zona: "León y Zamora", agente: "2", dias: 150, acceso: 3 },
+    { email: "comercial2@" + DOMINIO, clave: "comercial-demo-2026", rol: "representante", estado: "activa", nombre: "Representante de prueba 2", telefono: "600 000 002", zona: "León y Zamora", agente: "2", dias: 150, acceso: 3 },
     { email: "comercial3@" + DOMINIO, clave: "comercial-demo-2026", rol: "comercial", estado: "activa", nombre: "Comercial de prueba 3", telefono: "600 000 003", zona: "Cantabria y País Vasco", agente: "3", dias: 90, acceso: 12 },
-    { email: "comercial4@" + DOMINIO, clave: "comercial-demo-2026", rol: "comercial", estado: "activa", nombre: "Comercial de prueba 4", telefono: "600 000 004", zona: "Galicia", dias: 2 },
+    { email: "comercial4@" + DOMINIO, clave: "comercial-demo-2026", rol: "cliente", estado: "activa", nombre: "Ferretería de prueba 4", telefono: "600 000 004", zona: "Galicia", clienteDelsol: "4321", dias: 2 },
     { email: "comercial5@" + DOMINIO, clave: "comercial-demo-2026", rol: "comercial", estado: "bloqueada", nombre: "Comercial de prueba 5", telefono: "600 000 005", zona: "Madrid", agente: "5", dias: 300, acceso: 60, notas: "Bloqueada de prueba: ya no trabaja con Sebalcab." }
   ];
   function haceDias(n) { return new Date(Date.now() - n * 864e5).toISOString(); }
@@ -166,7 +167,7 @@
       var f = haceDias(s.dias);
       var c = {
         id: nuevoId(), email: s.email, rol: s.rol, estado: s.estado, nombre: s.nombre, telefono: s.telefono, zona: s.zona || "",
-        agente: s.agente || "", notas: s.notas || "", creada: f, creadaPor: s.rol === "ceo" ? "" : "ceo@demo.local",
+        agente: s.agente || "", clienteDelsol: s.clienteDelsol || "", notas: s.notas || "", creada: f, creadaPor: s.rol === "ceo" ? "" : "ceo@demo.local",
         revisada: s.estado === "bloqueada" ? haceDias(30) : "", revisadaPor: s.estado === "bloqueada" ? "ceo@demo.local" : "",
         ultimoAcceso: s.acceso != null ? haceDias(s.acceso) : ""
       };
@@ -260,7 +261,8 @@
       }
       var antes = c.estado;
       EDITABLES.forEach(function (k) { if (k in cambios) c[k] = String(cambios[k] == null ? "" : cambios[k]).trim(); });
-      if (c.rol !== "ceo") c.rol = "comercial";
+      if (ROLES.indexOf(c.rol) < 0) c.rol = "comercial";
+      if (!/^\d{0,10}$/.test(c.clienteDelsol || "")) c.clienteDelsol = "";
       if (c.estado !== "bloqueada") c.estado = "activa";
       if (c.estado !== antes) { c.revisada = ahora(); c.revisadaPor = ceo.email; }
       guardar(); avisarCambio();
@@ -271,7 +273,8 @@
     return soloCeo().then(function (ceo) {
       if (porEmail(d.email)) return fallo("existe", "Ya hay una cuenta con ese usuario.");
       var c = {
-        id: nuevoId(), email: normEmail(d.email), rol: d.rol === "ceo" ? "ceo" : "comercial", estado: "activa",
+        id: nuevoId(), email: normEmail(d.email), rol: ROLES.indexOf(d.rol) >= 0 ? d.rol : "comercial", estado: "activa",
+        clienteDelsol: /^\d{0,10}$/.test(d.clienteDelsol || "") ? String(d.clienteDelsol || "") : "",
         nombre: String(d.nombre || "").trim(), telefono: String(d.telefono || "").trim(), zona: String(d.zona || "").trim(),
         agente: String(d.agente || "").trim(), notas: String(d.notas || "").trim(),
         creada: ahora(), creadaPor: ceo.email, revisada: "", revisadaPor: "", ultimoAcceso: "", claveProvisional: true
@@ -311,7 +314,9 @@
       var ya = datos.pedidos.find(function (x) { return x.numero === o.n; });
       if (ya) return ya.cuenta === c.id && ya.datos === txt ? espera({ numero: ya.numero, creado: ya.creado, estado: ya.estado }) : fallo("existe");
       var r = {
-        numero: o.n, creado: ahora(), cuenta: c.id, comercial: c.nombre, usuario: c.email, agente: c.agente, cliente: o.c || {}, lineas: o.i,
+        numero: o.n, creado: ahora(), cuenta: c.id, comercial: c.nombre, usuario: c.email, agente: c.agente, rol: c.rol,
+        cliente: c.rol === "cliente" ? Object.assign({}, o.c, { e: c.nombre }) : o.c || {},
+        cliente_delsol: c.rol === "cliente" ? c.clienteDelsol || "" : /^\d{1,10}$/.test((o.c || {}).k || "") ? o.c.k : "", lineas: o.i,
         referencias: o.i.length, unidades: o.i.reduce(function (s, x) { return s + (+x[1] || 0); }, 0), estado: "recibido",
         delsol_numero: "", delsol_error: "", datos: txt, control: control
       };

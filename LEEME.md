@@ -55,6 +55,9 @@ desde su panel y da a cada comercial una contraseña provisional.
   página que se pedía (también los enlaces de pedido). Sin sesión se ocultan el buscador, las familias, el pedido y el
   enlace al PDF; solo queda la entrada.
 - Cabecera: con la sesión abierta, botón «Mi cuenta» o «Panel CEO» (en móvil, solo el icono).
+- Roles: **comercial** de Sebalcab (verá todos los clientes de DELSOL), **representante** (agencia externa: solo sus
+  clientes, los que tiene asignados en DELSOL), **cliente** (compra solo para sí: su pedido va siempre a su nombre y a
+  su código de cliente en DELSOL, que se pone en su ficha) y **CEO**.
 - `#/acceso`: entrar con usuario y contraseña. Los comerciales tienen un usuario («juanperez»); por dentro es el
   correo `usuario@usuarios.sebalcab.es`, que no existe ni recibe nada. Quien tenga un correo de verdad (el CEO) entra
   con su correo. Avisa si la cuenta está bloqueada.
@@ -69,7 +72,7 @@ desde su panel y da a cada comercial una contraseña provisional.
   quitar o dar el acceso (bloquear o desbloquear), generar una contraseña provisional (se enseña una sola vez) y eliminar. Historial con el
   alta, el último bloqueo o desbloqueo y el último acceso. El CEO no puede bloquear, eliminar ni quitar el rol de CEO
   a su propia cuenta.
-- `#/ceo/nueva`: «Nuevo comercial»; la cuenta queda activa con una contraseña provisional.
+- `#/ceo/nueva`: «Nueva cuenta»; la cuenta queda activa con una contraseña provisional.
 - Panel CEO con tres pestañas: «Equipo comercial» (lo de arriba), «Pedidos» y «Productos».
 - `#/ceo/pedidos`: todos los pedidos enviados desde el catálogo (se guardan al pulsar «Enviar pedido», antes de abrir
   el correo): número, fecha, comercial, cliente, artículos y estado. Filtro por comercial, buscador y CSV. El número
@@ -93,7 +96,9 @@ el navegador y no protege nada: sirve para ver y probar las pantallas. Cuentas i
 | Usuario | Contraseña | Cuenta |
 |---|---|---|
 | ceo@demo.local | ceo-demo-2026 | CEO |
-| comercial1 a comercial4 | comercial-demo-2026 | comerciales activos |
+| comercial1 y comercial3 | comercial-demo-2026 | comerciales activos |
+| comercial2 | comercial-demo-2026 | representante |
+| comercial4 | comercial-demo-2026 | cliente (compra solo para sí, código DELSOL 4321) |
 | comercial5 | comercial-demo-2026 | bloqueado |
 
 En la entrada, «Entrar de prueba como CEO o como comercial» abre la sesión sin escribir la contraseña, y
