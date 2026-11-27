@@ -226,6 +226,7 @@
     // con la sesión abierta, el pedido lleva quién lo ha hecho (nombre, usuario y código de agente en FactuSOL)
     if (yoCta) { o.r = { n: yoCta.nombre, m: CU.usuario(yoCta.email), t: yoCta.rol }; if (yoCta.agente) o.r.a = yoCta.agente; }
     if (esCliente()) { o.c.e = yoCta.nombre; if (yoCta.clienteDelsol) o.c.k = yoCta.clienteDelsol; }
+    else if (/^\d{1,10}$/.test(cliente.k || "")) o.c.k = cliente.k;
     var txt = JSON.stringify(o);
     var cod = codigoControl(txt);
     var enlace = location.origin + location.pathname + "#/pedido/" + b64Cod(txt) + "/" + cod;
@@ -272,6 +273,41 @@
     }
     return !errores.length;
   }
+  // buscador de clientes de DELSOL en el pedido (cada cuenta encuentra solo los suyos; lo filtra el servidor)
+  var clientesHallados = [], tCli = null;
+  function buscadorClienteHTML() {
+    if (!CU.buscarClientes) return "";
+    return '<div class="campo campo--pedido busca-cli"><label for="cli-buscar">Buscar el cliente en DELSOL</label>' +
+      '<input id="cli-buscar" type="search" autocomplete="off" placeholder="Nombre, código o población" aria-describedby="cli-buscar-ayuda" aria-controls="cli-res">' +
+      '<span class="campo__ayuda" id="cli-buscar-ayuda">Al elegirlo se rellenan sus datos. Si es un cliente nuevo, escríbelos abajo.</span>' +
+      '<div id="cli-res" class="cli-res" aria-live="polite"></div></div>' +
+      (cliente.k ? '<p class="cli-elegido">Cliente de DELSOL nº <b class="mono">' + esc(cliente.k) + '</b> <button class="enlace" type="button" data-cli-quitar>Quitar</button></p>' : "");
+  }
+  function buscarCliente(q) {
+    clearTimeout(tCli);
+    var res = document.getElementById("cli-res");
+    if (!res) return;
+    if (q.trim().length < 2) { res.innerHTML = ""; return; }
+    tCli = setTimeout(function () {
+      CU.buscarClientes(q).then(function (l) {
+        var r2 = document.getElementById("cli-res");
+        if (!r2) return;
+        clientesHallados = l;
+        r2.innerHTML = !l.length ? '<p class="cli-res__vacio">Ningún cliente tuyo con ese nombre o código.</p>'
+          : '<ul class="cli-res__lista">' + l.map(function (x, n) {
+            return '<li><button type="button" data-cli-elegir="' + n + '"><b>' + esc(x.nombre) + "</b><small>" + esc([x.comercial, "nº " + x.codigo, x.poblacion].filter(Boolean).join(" · ")) + "</small></button></li>";
+          }).join("") + "</ul>" + (l.length >= 20 ? '<p class="cli-res__vacio">Hay más: escribe algo más concreto.</p>' : "");
+      }, function (e) { var r3 = document.getElementById("cli-res"); if (r3) r3.innerHTML = '<p class="cli-res__vacio">' + esc(msgError(e)) + "</p>"; });
+    }, 220);
+  }
+  function elegirCliente(x) {
+    cliente = { e: x.nombre, p: x.contacto || "", t: x.telefono || "", m: x.email || "", o: cliente.o || "", k: x.codigo };
+    pedidoHecho = null;
+    try { localStorage.setItem(CLAVE_CLIENTE, JSON.stringify(cliente)); } catch (e) { /* almacenamiento no disponible */ }
+    pintarLista();
+    avisar("Cliente elegido: " + x.nombre);
+    var sig = document.getElementById(cliente.p ? "cli-o" : "cli-p"); if (sig) sig.focus();
+  }
   function textoLista() {
     return lista.map(function (x) { return x.cant + " x " + x.cod + "  " + x.titulo + " · " + x.desc; }).join("\n");
   }
@@ -298,7 +334,7 @@
         ? '<div class="datos__cabeza"><h3 class="lista__sub">Pedido para ' + esc(yoCta.nombre) + "</h3></div>"
         : yoCta
         ? '<div class="datos__cabeza"><h3 class="lista__sub">Datos del cliente</h3>' +
-          (CAMPOS.some(function (f) { return cliente[f.id]; }) ? '<button class="enlace" type="button" data-otro-cliente>Otro cliente</button>' : "") + "</div>"
+          (CAMPOS.some(function (f) { return cliente[f.id]; }) ? '<button class="enlace" type="button" data-otro-cliente>Otro cliente</button>' : "") + "</div>" + buscadorClienteHTML()
         : '<h3 class="lista__sub">Tus datos</h3>') +
       CAMPOS.map(function (f) {
         var fijo = f.id === "e" && esCliente();
@@ -380,6 +416,14 @@
       var pdc = pedidoHecho;
       copiar(pdc.enlace, "Enlace del pedido " + pdc.o.n + " copiado"); // antes de esperar a nada: el portapapeles lo exige
       registrarPedido(pdc).then(pintarLista);
+    } else if (b.hasAttribute("data-cli-elegir")) {
+      var xc = clientesHallados[+b.getAttribute("data-cli-elegir")];
+      if (xc) elegirCliente(xc);
+    } else if (b.hasAttribute("data-cli-quitar")) {
+      delete cliente.k; pedidoHecho = null;
+      try { localStorage.setItem(CLAVE_CLIENTE, JSON.stringify(cliente)); } catch (e) { /* almacenamiento no disponible */ }
+      pintarLista(); avisar("Ya no va a un cliente de DELSOL");
+      var cb = document.getElementById("cli-buscar"); if (cb) cb.focus();
     } else if (b.hasAttribute("data-otro-cliente")) {
       // el comercial pasa a otro cliente: se borran los datos del anterior para no mandar un pedido a su nombre
       cliente = {}; pedidoHecho = null;
@@ -391,6 +435,7 @@
     }
   });
   listaEl.addEventListener("input", function (ev) {
+    if (ev.target.id === "cli-buscar") { buscarCliente(ev.target.value); return; }
     var k = ev.target.getAttribute("data-cli");
     if (!k) return;
     cliente[k] = ev.target.value;
@@ -1202,6 +1247,7 @@
     "delsol": "DELSOL no ha respondido bien. Prueba otra vez en unos minutos.",
     "delsol-config": "La tarifa o el almacén guardados para DELSOL no son válidos.",
     "delsol-sin-articulos": "Todavía no está cargada la lista de artículos 55/.",
+    "delsol-orden": "DELSOL no ha devuelto los clientes en orden. Avísame para cambiar la forma de leerlos.",
     foto: "No se ha podido leer la foto. Prueba con un JPG o PNG.",
     "foto-grande": "La foto es demasiado grande."
   };
@@ -1598,8 +1644,11 @@
         (e.leidos ? e.leidos + " con precio y stock leídos." : "Todavía no se ha leído ningún precio.") + "</p>" +
         (u ? '<p class="plano-pie">Última actualización: ' + esc(fecha(u.fin || u.inicio, true)) + (u.por ? " por " + esc(CU.usuario(u.por)) : "") +
           " · " + u.leidos + " leídos" + (u.errores ? ", " + u.errores + " con error" : "") + "</p>" : "") +
+        "<p>" + (e.clientes ? num(e.clientes) + " clientes de DELSOL para el buscador del pedido." : "Todavía no se han leído los clientes.") +
+        (e.ultimaClientes ? ' <span class="plano-pie">Última vez: ' + esc(fecha(e.ultimaClientes.fin || e.ultimaClientes.inicio, true)) + ".</span>" : "") + "</p>" +
         '<div class="form-acciones"><button class="boton boton--sec" type="button" data-cta-delsol="probar"' + (e.configurada ? "" : " disabled") + ">Probar la conexión</button>" +
-        '<button class="boton" type="button" data-cta-delsol="sincronizar"' + (e.configurada && e.articulos ? "" : " disabled") + ">Actualizar ahora</button></div>" +
+        '<button class="boton" type="button" data-cta-delsol="sincronizar"' + (e.configurada && e.articulos ? "" : " disabled") + ">Actualizar ahora</button>" +
+        '<button class="boton boton--sec" type="button" data-cta-delsol="clientes"' + (e.configurada ? "" : " disabled") + ">Actualizar clientes</button></div>" +
         '<div class="delsol__resultado" id="delsol-resultado" role="status">' + (resultado || "") + "</div>";
     }, function (e) {
       if (t !== turno) return;
@@ -1624,6 +1673,19 @@
         col("Stock", r.columnas.stock) + "<p>Filtro: " + esc(r.filtro) + (r.clave ? " · contraseña enviada " + esc(r.clave) : "") + "</p></details>");
       botonesDelsol(true);
     }, function (e) { resultadoDelsol(errorDelsol(e)); botonesDelsol(true); });
+  }
+  function clientesDelsol() {
+    var t = turno, leidos = 0;
+    botonesDelsol(false);
+    (function tramo(desde, inicio) {
+      resultadoDelsol('<p class="cargando">Leyendo los clientes de DELSOL… ' + leidos + " leídos</p>");
+      CU.delsol("clientes", { desde: desde, inicio: inicio }).then(function (r) {
+        leidos += r.leidos;
+        if (r.siguiente != null && t === turno) return tramo(r.siguiente, r.inicio);
+        avisar("Clientes actualizados");
+        pintarDelsol(turno, "<p><b>Hecho:</b> " + num(leidos) + " clientes leídos de DELSOL.</p>");
+      }, function (e) { resultadoDelsol(errorDelsol(e)); botonesDelsol(true); });
+    })(0, null);
   }
   function sincronizarDelsol() {
     var t = turno, leidos = 0, errores = 0;
@@ -1988,7 +2050,8 @@
       return;
     }
     if (b.hasAttribute("data-cta-delsol")) {
-      if (b.getAttribute("data-cta-delsol") === "probar") probarDelsol(); else sincronizarDelsol();
+      var accD = b.getAttribute("data-cta-delsol");
+      if (accD === "probar") probarDelsol(); else if (accD === "clientes") clientesDelsol(); else sincronizarDelsol();
       return;
     }
     if (b.hasAttribute("data-cta-demo")) {

@@ -367,6 +367,22 @@
     return new Promise(function (ok, mal) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = mal; r.readAsDataURL(blob); });
   };
   API.tamFoto = 800; // en el modo demo la foto va dentro del navegador: más pequeña
+  // clientes de DELSOL inventados para probar el buscador del pedido (cada rol ve los suyos, como en el servidor)
+  var CLIENTES_DEMO = [
+    { codigo: "101", nombre: "CERRAJERÍA DEMO NORTE", comercial: "", contacto: "Luis", telefono: "985 000 101", email: "", poblacion: "Gijón", provincia: "Asturias", agente: "1" },
+    { codigo: "102", nombre: "SUMINISTROS DEMO SUR", comercial: "", contacto: "Rosa", telefono: "952 000 102", email: "", poblacion: "Málaga", provincia: "Málaga", agente: "2" },
+    { codigo: "103", nombre: "FERRETERÍA DEMO CENTRO", comercial: "Ferretería Centro", contacto: "", telefono: "910 000 103", email: "", poblacion: "Madrid", provincia: "Madrid", agente: "2" },
+    { codigo: "4321", nombre: "FERRETERÍA DE PRUEBA 4", comercial: "", contacto: "", telefono: "600 000 004", email: "", poblacion: "Lugo", provincia: "Lugo", agente: "" }
+  ];
+  API.buscarClientes = function (q) {
+    return lista().then(function (c) {
+      var t = String(q || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+      return espera(copia(CLIENTES_DEMO.filter(function (x) {
+        var ve = c.rol === "ceo" || c.rol === "comercial" || (c.rol === "representante" && c.agente && x.agente === c.agente) || (c.rol === "cliente" && x.codigo === c.clienteDelsol);
+        return ve && (!t || [x.nombre, x.comercial, x.codigo, x.poblacion].join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().indexOf(t) >= 0);
+      })));
+    });
+  };
 
   // precios y stock de DELSOL: solo con el servidor de cuentas
   API.delsol = function () { return fallo("no-disponible"); };
@@ -560,6 +576,8 @@
       });
     };
     API.tamFoto = 1600;
+    // clientes de DELSOL que puede ver la cuenta (máximo 20)
+    API.buscarClientes = function (q) { return rpc("buscar_clientes", { p_q: q || "" }).then(function (l) { return l || []; }); };
     // precio y stock de los artículos enlazados con el catálogo: [{ ref, codigo, precio, stock, leido }]
     API.precios = function () { return rpc("precios_catalogo").then(function (l) { return l || []; }); };
   }

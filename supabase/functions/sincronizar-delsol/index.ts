@@ -7,7 +7,8 @@
 // La lanza el CEO desde su panel. Acciones:
 //   · estado: si están las credenciales, cuántos artículos hay y la última actualización;
 //   · probar: entra en DELSOL y lee un artículo, para ver que todo responde y qué columnas trae;
-//   · sincronizar: lee precio y stock de un tramo de artículos (desde, cuantos) y dice por dónde seguir.
+//   · sincronizar: lee precio y stock de un tramo de artículos (desde, cuantos) y dice por dónde seguir;
+//   · clientes: lee los clientes de DELSOL (F_CLI, solo lectura) por orden de código y guarda lo justo para el pedido.
 // Responde { ok: true, datos } o { ok: false, codigo, detalle }.
 //
 // La API pública documentada (https://apidoc.sdelsol.com) solo tiene Autenticar y LeerRegistro, que devuelve un
@@ -31,7 +32,11 @@ export const T = {
   articulo: { tabla: "F_ART", codigo: "CODART", descripcion: "DESART" },
   tarifa: { tabla: "F_LTA", codigo: "ARTLTA", tarifa: "TARLTA", precio: "PRELTA" },
   stock: { tabla: "F_STO", codigo: "ARTSTO", almacen: "ALMSTO", disponible: "DISSTO", actual: "ACTSTO" },
+  cliente: { tabla: "F_CLI", codigo: "CODCLI", nombre: "NOFCLI", comercial: "NOCCLI", contacto: "PCOCLI", telefono: "TELCLI",
+    email: "EMACLI", poblacion: "POBCLI", provincia: "PROCLI", agente: "AGECLI" },
 };
+function plano(t: unknown) { return String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
+function texto(v: unknown, max: number) { return String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max); }
 const EN_PARALELO = 4;
 const TIEMPO_MAX = 110_000; // antes del límite de la función: lo que falte se pide en otra llamada
 
@@ -201,10 +206,16 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
 
   const ACCIONES: Record<string, (b: Datos, ceo: Fila) => Promise<unknown>> = {
     async estado() {
-      const { data, error } = await admin.from("sincronizaciones").select("*").order("id", { ascending: false }).limit(1);
+      const { data, error } = await admin.from("sincronizaciones").select("*").not("mensaje", "like", "clientes%").order("id", { ascending: false }).limit(1);
       if (error) throw error;
+      const cl = await admin.from("clientes_delsol").select("codigo", { count: "exact", head: true });
+      if (cl.error) throw cl.error;
+      const uc = await admin.from("sincronizaciones").select("*").like("mensaje", "clientes%").order("id", { ascending: false }).limit(1);
+      if (uc.error) throw uc.error;
       return {
         configurada: configurada(cfg),
+        clientes: cl.count || 0,
+        ultimaClientes: (uc.data && uc.data[0]) || null,
         articulos: await contar(),
         conPareja: await contar((q) => q.neq("ref_catalogo", "")),
         leidos: await contar((q) => q.not("leido", "is", null)),
@@ -273,6 +284,50 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
       });
       return { leidos, errores, siguiente: quedan ? siguiente : null };
     },
+  };
+
+  // clientes de DELSOL, de código en código («CODCLI > último»), en tramos si no da tiempo
+  ACCIONES.clientes = async function (b, ceo) {
+    sinConfig();
+    const desde = /^\d{1,10}$/.test(String(b.desde ?? "")) ? Number(b.desde) : 0;
+    const inicio = typeof b.inicio === "string" && !isNaN(Date.parse(b.inicio)) ? b.inicio : new Date().toISOString();
+    const t0 = Date.now();
+    const api = clienteDelsol(cfg, pedir);
+    await api.autenticar();
+    const C = T.cliente;
+    let ultimo = desde, leidos = 0, fin = false, lote: Fila[] = [];
+    async function guardar() {
+      if (!lote.length) return;
+      const { error } = await admin.from("clientes_delsol").upsert(lote, { onConflict: "codigo" });
+      if (error) throw error;
+      lote = [];
+    }
+    while (Date.now() - t0 < TIEMPO_MAX) {
+      const f = await api.leer(C.tabla, C.codigo + " > " + ultimo);
+      if (!f) { fin = true; break; }
+      const cod = Number(f[C.codigo]);
+      if (!Number.isInteger(cod) || cod <= ultimo) throw new Fallo("delsol-orden", 502, "CODCLI " + f[C.codigo] + " después de " + ultimo);
+      const fila = {
+        codigo: String(cod), nombre: texto(f[C.nombre], 120), comercial: texto(f[C.comercial], 120), contacto: texto(f[C.contacto], 120),
+        telefono: texto(f[C.telefono], 60), email: texto(f[C.email], 120), poblacion: texto(f[C.poblacion], 80), provincia: texto(f[C.provincia], 80),
+        agente: /^\d{1,10}$/.test(String(f[C.agente] ?? "")) && Number(f[C.agente]) > 0 ? String(Number(f[C.agente])) : "", leido: inicio,
+      } as Fila;
+      fila.busca = plano([fila.nombre, fila.comercial, fila.codigo, fila.poblacion, fila.provincia].join(" "));
+      lote.push(fila);
+      if (lote.length >= 50) await guardar();
+      ultimo = cod; leidos++;
+    }
+    await guardar();
+    if (fin) {
+      // los que ya no están en DELSOL se quitan (solo al terminar una lectura completa)
+      const { error } = await admin.from("clientes_delsol").delete().lt("leido", inicio);
+      if (error) throw error;
+    }
+    await admin.from("sincronizaciones").insert({
+      fin: new Date().toISOString(), por: String(ceo.email), leidos, errores: 0,
+      mensaje: "clientes" + (fin ? "" : " (sigue desde el " + ultimo + ")"),
+    });
+    return { leidos, siguiente: fin ? null : ultimo, inicio };
   };
 
   return async function (req: Request): Promise<Response> {

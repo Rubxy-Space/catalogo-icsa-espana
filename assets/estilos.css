@@ -549,6 +549,15 @@ table.tabla { border-collapse: separate; border-spacing: 0; width: 100%; font-si
 .foto-prev { display: block; max-width: 260px; max-height: 200px; object-fit: contain; margin-top: 10px; border: 1px solid var(--linea); border-radius: 8px; background: #fff; }
 .vista-filas { font-size: 13.5px; color: var(--tinta-3); margin: 0; grid-column: 1 / -1; }
 textarea.mono { font-family: var(--mono); font-size: 13px; }
+/* buscador de clientes de DELSOL en el pedido */
+.busca-cli { margin-bottom: 10px; }
+.cli-res__lista { list-style: none; margin: 6px 0 0; padding: 0; border: 1px solid var(--linea); border-radius: 8px; max-height: 240px; overflow: auto; background: #fff; }
+.cli-res__lista li + li { border-top: 1px solid var(--linea-2); }
+.cli-res__lista button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 9px 12px; font: inherit; font-size: 14px; color: var(--tinta); cursor: pointer; }
+.cli-res__lista button:hover, .cli-res__lista button:focus-visible { background: var(--azul-claro); }
+.cli-res__lista small { display: block; color: var(--tinta-3); font-size: 12.5px; }
+.cli-res__vacio { font-size: 13.5px; color: var(--tinta-3); margin: 6px 0 0; }
+.cli-elegido { font-size: 13.5px; color: var(--azul-osc); background: var(--azul-claro); border-radius: 8px; padding: 6px 10px; margin: 0 0 10px; }
 .delsol > p { margin: 0 0 8px; }
 .delsol__resultado:not(:empty) { margin-top: 12px; border-top: 1px solid var(--linea); padding-top: 12px; font-size: 14px; }
 .delsol__resultado details p { margin: 6px 0 0; overflow-wrap: anywhere; }

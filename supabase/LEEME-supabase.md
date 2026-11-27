@@ -8,6 +8,8 @@ Todo lo que necesita el catálogo para que las cuentas sean de verdad:
 | `functions/panel-ceo/index.ts` | Función del servidor para todo lo del panel CEO: crear comerciales, contraseñas provisionales, bloquear, eliminar |
 | `primer-ceo.sql` | Convierte en CEO el primer usuario. Lleva el correo del CEO, así que solo está en este Mac (no se sube a GitHub) |
 | `migrations/20261127120000_pedidos_y_productos.sql` | Registro de pedidos (`registrar_pedido`, `mis_pedidos`, `pedidos_ceo`), productos quitados y nuevos (`catalogo_extra`, `ocultar_producto`, `guardar_producto`, `eliminar_producto`) y el almacén público `productos` para sus fotos (solo el CEO sube) |
+| `migrations/20261127150000_roles.sql` | Roles comercial, representante, cliente y CEO; código de cliente en DELSOL de las cuentas de cliente y de cada pedido |
+| `migrations/20261127170000_clientes_delsol.sql` | Clientes de DELSOL (solo lo necesario para el pedido) y `buscar_clientes`, que da a cada cuenta solo los suyos |
 | `accesos-equipo.md` | Usuarios y contraseñas iniciales del equipo, para repartirlos. Solo en este Mac |
 | `alta-equipo.sql` | Alta inicial del CEO y de los 11 agentes de FactuSOL (usuario en Auth y ficha). Lleva datos y contraseñas: solo en este Mac |
 | `config.toml` | Configuración mínima para la herramienta `supabase` |
@@ -117,6 +119,10 @@ Cuando DELSOL mande el código de fabricante y las credenciales:
    columnas que devuelve DELSOL: si no salen `PRELTA` (precio) o `DISSTO`/`ACTSTO` (stock), hay que cambiar los nombres
    en `T` de la función.
 4. **Actualizar ahora** lee los 401 artículos, en tramos si hace falta.
+5. **Actualizar clientes** lee los clientes de DELSOL (tabla F_CLI, solo lectura) de código en código. El acceso por API
+   necesita F_CLI en lectura. Se guardan nombre, nombre comercial, contacto, teléfono, correo, población, provincia y
+   agente; nada de NIF ni datos bancarios. En el pedido, el comercial ve todos, cada representante los de su código de
+   agente y una cuenta de cliente solo a sí misma.
 
 Lo que hay que saber:
 - La API pública solo tiene `Autenticar` y `LeerRegistro`, que da un registro por llamada: unas 800 llamadas por
