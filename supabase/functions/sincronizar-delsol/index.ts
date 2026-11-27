@@ -91,21 +91,30 @@ function numero(v: unknown): number | null {
 // cliente mínimo de la API DELSOL: Autenticar y LeerRegistro, con el token renovado cuando caduca
 export function clienteDelsol(cfg: ConfigDelsol, pedir: typeof fetch = fetch) {
   let token = "", vence = 0, entrando: Promise<void> | null = null;
+  // la documentación pide la contraseña en BASE64; si DELSOL la rechaza así, se prueba tal cual y se recuerda la buena
+  let formaClave: "" | "base64" | "tal cual" = "";
   async function autenticar() {
-    const r = await pedir(cfg.url + "/login/Autenticar", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        codigoFabricante: Number(cfg.fabricante), codigoCliente: Number(cfg.cliente),
-        baseDatosCliente: cfg.baseDatos, password: base64(cfg.clave),
-      }),
-    });
-    const d = await r.json().catch(() => null);
-    if (!r.ok || !d || d.respuesta !== "OK" || typeof d.resultado !== "string" || !d.resultado) {
-      throw new Fallo("delsol-login", 502, String((d && d.respuesta) || r.status));
+    let ultima = "";
+    for (const forma of formaClave ? [formaClave] : (["base64", "tal cual"] as const)) {
+      const r = await pedir(cfg.url + "/login/Autenticar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          codigoFabricante: Number(cfg.fabricante), codigoCliente: Number(cfg.cliente),
+          baseDatosCliente: cfg.baseDatos.trim(), password: forma === "base64" ? base64(cfg.clave.trim()) : cfg.clave.trim(),
+        }),
+      });
+      const d = await r.json().catch(() => null);
+      if (r.ok && d && d.respuesta === "OK" && typeof d.resultado === "string" && d.resultado) {
+        token = d.resultado;
+        vence = caducidad(token);
+        formaClave = forma;
+        return;
+      }
+      ultima = String((d && d.respuesta) || r.status);
+      if (!/pass|clave|contrase/i.test(ultima)) break; // otro fallo (código de cliente, fabricante...): no se insiste
     }
-    token = d.resultado;
-    vence = caducidad(token);
+    throw new Fallo("delsol-login", 502, ultima);
   }
   function asegurar() {
     if (token && Date.now() < vence) return Promise.resolve();
@@ -132,7 +141,7 @@ export function clienteDelsol(cfg: ConfigDelsol, pedir: typeof fetch = fetch) {
     }
     throw new Fallo("delsol-login", 502, "token rechazado");
   }
-  return { autenticar, leer };
+  return { autenticar, leer, formaClave: () => formaClave };
 }
 
 // filtro por código: los «/» del código van en la dirección de la llamada; si DELSOL no lo acepta así, se prueba con LIKE
@@ -219,6 +228,7 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
         precio: ps.precio,
         stock: ps.stock,
         filtro: lector.variante() === 1 ? "LIKE" : "igual",
+        clave: lector.api.formaClave(),
         columnas: {
           articulo: art ? Object.keys(art) : [],
           tarifa: ps.filas.tarifa ? Object.keys(ps.filas.tarifa) : [],
