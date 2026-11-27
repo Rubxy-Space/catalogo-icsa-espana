@@ -1681,15 +1681,15 @@
   function clientesDelsol() {
     var t = turno, leidos = 0;
     botonesDelsol(false);
-    (function tramo(desde, inicio, modo, huecos) {
+    (function tramo(desde, inicio, modo, huecos, enOrden) {
       resultadoDelsol('<p class="cargando">Leyendo los clientes de DELSOL… ' + leidos + " leídos</p>");
-      CU.delsol("clientes", { desde: desde, inicio: inicio, modo: modo, huecos: huecos }).then(function (r) {
+      CU.delsol("clientes", { desde: desde, inicio: inicio, modo: modo, huecos: huecos, enOrden: enOrden }).then(function (r) {
         leidos += r.leidos;
-        if (r.siguiente != null && t === turno) return tramo(r.siguiente, r.inicio, r.modo, r.huecos);
+        if (r.siguiente != null && t === turno) return tramo(r.siguiente, r.inicio, r.modo, r.huecos, r.enOrden);
         avisar("Clientes actualizados");
         pintarDelsol(turno, "<p><b>Hecho:</b> " + num(leidos) + " clientes leídos de DELSOL.</p>");
       }, function (e) { resultadoDelsol(errorDelsol(e)); botonesDelsol(true); });
-    })(0, null, "mayor", 0);
+    })(0, null, "mayor", 0, 0);
   }
   function sincronizarDelsol() {
     var t = turno, leidos = 0, errores = 0;

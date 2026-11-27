@@ -38,7 +38,8 @@ export const T = {
 function plano(t: unknown) { return String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
 function texto(v: unknown, max: number) { return String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max); }
 const EN_PARALELO = 4;
-const HUECOS_MAX = 400; // leyendo clientes de uno en uno: tantos números seguidos sin cliente = se acabó la lista
+const HUECOS_MAX = 400;
+const MAX_CODIGO = 999999999; // leyendo clientes de uno en uno: tantos números seguidos sin cliente = se acabó la lista
 const TIEMPO_MAX = 110_000; // antes del límite de la función: lo que falte se pide en otra llamada
 
 class Fallo extends Error {
@@ -140,6 +141,7 @@ export function clienteDelsol(cfg: ConfigDelsol, pedir: typeof fetch = fetch) {
       const respuesta = String((d && d.respuesta) || "");
       if (r.status === 401 || /unauthorized/i.test(respuesta)) { token = ""; continue; } // token caducado: se pide otro
       if (r.ok && d && respuesta === "OK" && Array.isArray(d.resultado)) {
+        if (!d.resultado.length) return null; // DELSOL contesta OK con la lista vacía cuando no hay ninguno
         const fila: Fila = {};
         for (const c of d.resultado as { columna: string; dato: unknown }[]) fila[String(c.columna)] = c.dato;
         return fila;
@@ -246,7 +248,7 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
       const { data: ags } = await admin.from("cuentas").select("agente").neq("agente", "");
       const porAgente: Record<string, string> = {};
       for (const a of [...new Set(((ags || []) as Fila[]).map((x) => String(x.agente)))].filter((a) => /^\d{1,8}$/.test(a)).sort()) {
-        try { const x = await lector.api.leer(C.tabla, C.agente + " = " + a); porAgente[a] = x ? "sí, por ejemplo el cliente nº " + x[C.codigo] : "ninguno"; }
+        try { const x = await lector.api.leer(C.tabla, C.agente + " = " + a); porAgente[a] = x && x[C.codigo] != null ? "sí, por ejemplo el cliente nº " + x[C.codigo] : "ninguno"; }
         catch (e) { porAgente[a] = "no se ha podido mirar: " + (e instanceof Fallo ? e.detalle : (e as Error).message).slice(0, 100); }
       }
       // solo nombres de columnas y lo justo de ese artículo 55/: nada de clientes ni de otras marcas
@@ -314,9 +316,13 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
     const api = clienteDelsol(cfg, pedir);
     await api.autenticar();
     const C = T.cliente;
-    // «mayor»: CODCLI > último (el siguiente cliente en una llamada). Si DELSOL no lo admite, «igual»: CODCLI = n de
-    // uno en uno (en grupos), hasta HUECOS_MAX números seguidos sin cliente.
+    // «mayor»: el siguiente cliente con «CODCLI BETWEEN último+1 AND máximo» (DELSOL rechaza «>» en la dirección) y, si
+    // hay un salto de números, se comprueba que en el hueco no hay ninguno, para no saltarse clientes aunque DELSOL no
+    // los devuelva en orden. Si no admite BETWEEN, «igual»: CODCLI = n de uno en uno (en grupos), hasta HUECOS_MAX
+    // números seguidos sin cliente.
     let modo = b.modo === "igual" ? "igual" : "mayor", huecos = Math.max(0, Number(b.huecos) || 0);
+    // tras 20 huecos comprobados sin nada dentro, DELSOL los da en orden y ya no se comprueban (la mitad de llamadas)
+    let enOrden = Math.max(0, Number(b.enOrden) || 0);
     let ultimo = desde, leidos = 0, fin = false, lote: Fila[] = [];
     async function guardar() {
       if (!lote.length) return;
@@ -336,15 +342,23 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
     while (Date.now() - t0 < TIEMPO_MAX) {
       if (modo === "mayor") {
         let f: Fila | null;
+        const entre = (a: number, z: number) => api.leer(C.tabla, C.codigo + " BETWEEN " + a + " AND " + z);
         try {
-          f = await api.leer(C.tabla, C.codigo + " > " + ultimo);
+          f = await entre(ultimo + 1, MAX_CODIGO);
         } catch (e) {
           if (e instanceof Fallo && e.codigo === "delsol" && leidos === 0 && ultimo === desde) { modo = "igual"; continue; }
           throw e;
         }
         if (!f) { fin = true; break; }
-        const cod = Number(f[C.codigo]);
-        if (!Number.isInteger(cod) || cod <= ultimo) { modo = "igual"; continue; } // no vienen en orden: de uno en uno
+        let cod = Number(f[C.codigo]);
+        if (!Number.isInteger(cod) || cod <= ultimo) { modo = "igual"; continue; } // respuesta rara: de uno en uno
+        // ¿hay alguno más bajo en el hueco? (si DELSOL los diera desordenados, se toma el más bajo)
+        for (let vueltas = 0; enOrden < 20 && cod - ultimo > 1 && vueltas < 40; vueltas++) {
+          const g = await entre(ultimo + 1, cod - 1);
+          const c2 = g ? Number(g[C.codigo]) : NaN;
+          if (!g || !Number.isInteger(c2) || c2 <= ultimo || c2 >= cod) { if (vueltas === 0) enOrden++; break; }
+          f = g; cod = c2; enOrden = -1000; // desordenados: se sigue comprobando siempre
+        }
         lote.push(aFila(f, cod)); ultimo = cod; leidos++;
       } else {
         const nums = Array.from({ length: EN_PARALELO * 2 }, (_, i) => ultimo + 1 + i);
@@ -369,7 +383,7 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
       fin: new Date().toISOString(), por: String(ceo.email), leidos, errores: 0,
       mensaje: "clientes" + (fin ? "" : " (sigue desde el " + ultimo + ")"),
     });
-    return { leidos, siguiente: fin ? null : ultimo, inicio, modo, huecos };
+    return { leidos, siguiente: fin ? null : ultimo, inicio, modo, huecos, enOrden };
   };
 
   return async function (req: Request): Promise<Response> {
