@@ -70,6 +70,15 @@ desde su panel y da a cada comercial una contraseña provisional.
   alta, el último bloqueo o desbloqueo y el último acceso. El CEO no puede bloquear, eliminar ni quitar el rol de CEO
   a su propia cuenta.
 - `#/ceo/nueva`: «Nuevo comercial»; la cuenta queda activa con una contraseña provisional.
+- Panel CEO con tres pestañas: «Equipo comercial» (lo de arriba), «Pedidos» y «Productos».
+- `#/ceo/pedidos`: todos los pedidos enviados desde el catálogo (se guardan al pulsar «Enviar pedido», antes de abrir
+  el correo): número, fecha, comercial, cliente, artículos y estado. Filtro por comercial, buscador y CSV. El número
+  abre la página del pedido. Cada comercial ve los suyos en «Mis pedidos», dentro de «Mi cuenta».
+- `#/ceo/productos`: todos los productos con «Quitar» (deja de verse en el catálogo y el buscador para todos) y
+  «Volver a poner». «Añadir producto» (`#/ceo/producto/nuevo`) crea uno nuevo con familia, modelo, artículo, nombre,
+  foto real y referencias (una por línea, código y descripción; se pueden pegar de Excel). Los añadidos se editan o
+  se borran; los del PDF solo se quitan. Los cambios se guardan en Supabase y la web los aplica al cargar
+  (`assets/cuentas.js`, `aplicarExtra`): el `data/catalogo.js` del PDF no se toca.
 - Pedido: con la sesión abierta, el formulario pide los «Datos del cliente» y el pedido lleva el nombre del comercial
   y su código de agente (salen en la página del pedido y en el correo). «Otro cliente» borra los datos del cliente
   anterior para no mandar un pedido a su nombre.

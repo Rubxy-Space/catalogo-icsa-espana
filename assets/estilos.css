@@ -527,6 +527,28 @@ table.tabla { border-collapse: separate; border-spacing: 0; width: 100%; font-si
 .celda-nombre { text-decoration: none; display: inline-block; }
 .boton--fila { height: 34px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
 .delsol { max-width: 760px; }
+/* panel CEO: pestañas, pedidos y productos */
+.ceo__nav { display: flex; gap: 4px; border-bottom: 1px solid var(--linea); margin: 0 0 22px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.ceo__nav::-webkit-scrollbar { display: none; }
+.ceo__nav a { padding: 10px 14px; text-decoration: none; color: var(--tinta-2); font-weight: 600; font-size: 14.5px; border-bottom: 3px solid transparent; white-space: nowrap; }
+.ceo__nav a:hover { color: var(--azul); }
+.ceo__nav a[aria-current="page"] { color: var(--azul); border-bottom-color: var(--azul); }
+.resumen--fijo .resumen__item, .resumen--fijo .resumen__item:hover { cursor: default; background: #fff; border-color: var(--linea); }
+.ceo__filtros--fila { display: flex; flex-wrap: wrap; gap: 12px; max-width: 720px; }
+.ceo__filtros--fila .campo { flex: 1 1 220px; }
+.ceo__filtros select { height: 44px; }
+.pastilla--recibido { background: var(--azul-claro); color: var(--azul-osc); border-color: var(--azul-borde); }
+.pastilla--en-delsol { background: var(--azul); color: #fff; }
+.pastilla--error { background: var(--aviso-fondo); color: var(--aviso); border-color: #f0c99a; }
+.pastilla--anulado { background: var(--tinta-2); color: #fff; }
+.tabla--cuentas td small { display: block; }
+.prod-mini { width: 48px; height: 48px; object-fit: contain; border: 1px solid var(--linea-2); border-radius: 6px; background: #fff; display: block; }
+.fila-oculta td { background: var(--superficie); }
+.fila-oculta .prod-mini { opacity: .55; }
+.acciones-fila { display: flex; gap: 6px; flex-wrap: wrap; }
+.foto-prev { display: block; max-width: 260px; max-height: 200px; object-fit: contain; margin-top: 10px; border: 1px solid var(--linea); border-radius: 8px; background: #fff; }
+.vista-filas { font-size: 13.5px; color: var(--tinta-3); margin: 0; grid-column: 1 / -1; }
+textarea.mono { font-family: var(--mono); font-size: 13px; }
 .delsol > p { margin: 0 0 8px; }
 .delsol__resultado:not(:empty) { margin-top: 12px; border-top: 1px solid var(--linea); padding-top: 12px; font-size: 14px; }
 .delsol__resultado details p { margin: 6px 0 0; overflow-wrap: anywhere; }

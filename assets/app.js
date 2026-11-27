@@ -228,7 +228,14 @@
     var txt = JSON.stringify(o);
     var cod = codigoControl(txt);
     var enlace = location.origin + location.pathname + "#/pedido/" + b64Cod(txt) + "/" + cod;
-    return { o: o, control: cod, enlace: enlace };
+    return { o: o, txt: txt, control: cod, enlace: enlace };
+  }
+  // con sesión, el pedido queda en el registro (Panel CEO › Pedidos y «Mis pedidos»); si falla, el correo sale igual
+  function registrarPedido(pd) {
+    if (!CU.disponible || !yoCta || !CU.registrarPedido || pd.guardado) return Promise.resolve();
+    return CU.registrarPedido(pd.txt, pd.control).then(function () { pd.guardado = true; }, function (e) {
+      avisar("El pedido no se ha podido guardar en el registro" + (e && e.codigo === "red" ? " (sin conexión)" : "") + ". El correo sí se prepara.");
+    });
   }
   function correoPedido(pd) {
     var uds = pd.o.i.reduce(function (s, x) { return s + x[1]; }, 0);
@@ -295,7 +302,8 @@
           : '<input id="cli-' + f.id + '" data-cli="' + f.id + '" type="' + f.tipo + '" maxlength="' + f.max + '" autocomplete="' + f.ac + '"' + (f.obl ? " required" : "") + ' aria-describedby="err-' + f.id + '" value="' + v + '">';
         return '<div class="campo campo--pedido">' + etiqueta + control + '<span class="campo__error" id="err-' + f.id + '" aria-live="polite"></span></div>';
       }).join("") + "</form>" +
-      (pedidoHecho ? '<div class="pedido-hecho" role="status"><p><b>Pedido ' + esc(pedidoHecho.o.n) + " preparado.</b> Si no se ha abierto tu correo, copia el enlace y envíalo a icsa@sebalcab.es.</p>" +
+      (pedidoHecho ? '<div class="pedido-hecho" role="status"><p><b>Pedido ' + esc(pedidoHecho.o.n) + " preparado.</b>" +
+        (pedidoHecho.guardado ? " Queda guardado en «Mis pedidos»." : "") + " Si no se ha abierto tu correo, copia el enlace y envíalo a icsa@sebalcab.es.</p>" +
         '<p><a href="' + esc(pedidoHecho.enlace) + '" target="_blank" rel="noopener">Ver el pedido como lo verá Sebalcab</a></p></div>' : "");
     var uds = lista.reduce(function (s, x) { return s + x.cant; }, 0);
     listaPie.innerHTML =
@@ -335,10 +343,15 @@
   });
   listaEl.addEventListener("submit", function (ev) {
     ev.preventDefault();
-    if (!lista.length || !validarCliente()) return;
-    pedidoHecho = crearPedido();
-    pintarLista();
-    window.location.href = correoPedido(pedidoHecho);
+    if (!lista.length || !validarCliente() || listaEl.hasAttribute("aria-busy")) return;
+    pedidoHecho = pedidoHecho || crearPedido();
+    var pd = pedidoHecho;
+    listaEl.setAttribute("aria-busy", "true");
+    registrarPedido(pd).then(function () {
+      listaEl.removeAttribute("aria-busy");
+      pintarLista();
+      window.location.href = correoPedido(pd);
+    });
   });
   listaEl.addEventListener("click", function (ev) {
     var b = ev.target.closest("button, a");
@@ -356,9 +369,10 @@
       if (window.confirm("¿Vaciar el pedido?")) { lista = []; pedidoHecho = null; guardarLista(); cerrarBtn.focus(); }
     } else if (b.hasAttribute("data-copiar-enlace")) {
       if (!validarCliente()) return;
-      pedidoHecho = crearPedido();
-      pintarLista();
-      copiar(pedidoHecho.enlace, "Enlace del pedido " + pedidoHecho.o.n + " copiado");
+      pedidoHecho = pedidoHecho || crearPedido();
+      var pdc = pedidoHecho;
+      copiar(pdc.enlace, "Enlace del pedido " + pdc.o.n + " copiado"); // antes de esperar a nada: el portapapeles lo exige
+      registrarPedido(pdc).then(pintarLista);
     } else if (b.hasAttribute("data-otro-cliente")) {
       // el comercial pasa a otro cliente: se borran los datos del anterior para no mandar un pedido a su nombre
       cliente = {}; pedidoHecho = null;
@@ -603,8 +617,8 @@
         esc(x.nombre) + "<small>" + x.filas.length + "</small></button>";
     }).join("") + "</div>" : "") +
       '<div id="panel-ref" role="' + (p.variantes.length > 1 ? "tabpanel" : "region") + '" aria-label="Referencias de ' + esc(v.nombre) + '">' +
-      '<p class="plano-pie" style="margin:0 0 12px">' + (v.art ? "Art. <b class=\"mono\">" + esc(v.art) + "</b> · " : "") +
-      '<a href="' + pdfPag(v.pag) + '" target="_blank" rel="noopener">página ' + v.pag + " del PDF</a></p>" +
+      '<p class="plano-pie" style="margin:0 0 12px">' + (v.art ? "Art. <b class=\"mono\">" + esc(v.art) + "</b>" + (v.pag ? " · " : "") : "") +
+      (v.pag ? '<a href="' + pdfPag(v.pag) + '" target="_blank" rel="noopener">página ' + v.pag + " del PDF</a>" : "") + "</p>" +
       notas.map(function (n) { return '<div class="nota">' + ICO.aviso + "<span>" + esc(n) + "</span></div>"; }).join("") +
       '<div class="filtros">' + fc.map(function (x) {
         var id = "f-" + x.k;
@@ -646,7 +660,7 @@
     p.variantes.forEach(function (x) { var k = x.cols.indexOf("L"); if (k >= 0) x.filas.forEach(function (r) { if (+r[k]) largos.push(+r[k]); }); });
     var dato3 = largos.length
       ? "<div><dt>Largo L</dt><dd>" + Math.min.apply(null, largos) + " a " + Math.max.apply(null, largos) + " mm</dd></div>"
-      : "<div><dt>Catálogo General (PDF)</dt><dd>Página " + p.pag + "</dd></div>";
+      : p.pag ? "<div><dt>Catálogo General (PDF)</dt><dd>Página " + p.pag + "</dd></div>" : "";
     var rel = D.productos.filter(function (x) { return x.fam === p.fam && x.id !== p.id; });
     var cfP = compatDe(p), marcasP = marcasDe(cfP);
     app.innerHTML = '<div class="envoltura">' +
@@ -661,7 +675,7 @@
       (cfP.length ? '<div class="compat-tira"><p class="versiones__t">Puede sustituir a referencias de</p><a class="compat-tira__logos" href="#compatibilidades" data-ir="compatibilidades" aria-label="Ver compatibilidades con ' + esc(marcasP.join(", ")) + '">' +
         marcasP.map(function (m) { return logoMarca(m, "logo-mini"); }).join("") + "</a></div>" : "") +
       '<div class="ficha__acciones"><a class="boton" href="#referencias" data-ir-ref>' + ICO.tabla + "Ver referencias</a>" +
-      '<a class="boton boton--sec" href="' + pdfPag(p.pag) + '" target="_blank" rel="noopener">' + ICO.externo + "Página " + p.pag + " del PDF</a></div>" +
+      (p.pag ? '<a class="boton boton--sec" href="' + pdfPag(p.pag) + '" target="_blank" rel="noopener">' + ICO.externo + "Página " + p.pag + " del PDF</a>" : "") + "</div>" +
       "</div></section>" +
       (p.ficha.length ? '<section class="tecnica" aria-labelledby="tit-tec"><h2 id="tit-tec">Ficha técnica</h2><div class="tecnica__rejilla">' +
         p.ficha.map(function (b) { return '<div class="bloque-tec"><h3>' + esc(b.t) + "</h3><ul>" + b.items.map(function (i) { return "<li>" + esc(i) + "</li>"; }).join("") + "</ul></div>"; }).join("") +
@@ -1176,8 +1190,17 @@
     "delsol-login": "DELSOL no ha aceptado las credenciales: revisa el código de fabricante, el de cliente, la base de datos y la contraseña.",
     "delsol": "DELSOL no ha respondido bien. Prueba otra vez en unos minutos.",
     "delsol-config": "La tarifa o el almacén guardados para DELSOL no son válidos.",
-    "delsol-sin-articulos": "Todavía no está cargada la lista de artículos 55/."
+    "delsol-sin-articulos": "Todavía no está cargada la lista de artículos 55/.",
+    foto: "No se ha podido leer la foto. Prueba con un JPG o PNG.",
+    "foto-grande": "La foto es demasiado grande."
   };
+  // aviso que sobrevive a recargar la página (al quitar, poner o guardar productos)
+  function avisarTrasRecargar(msg) { try { sessionStorage.setItem("icsa-aviso", msg); } catch (e) { /* sin almacenamiento */ } }
+  try {
+    var avisoPendiente = sessionStorage.getItem("icsa-aviso");
+    if (avisoPendiente) { sessionStorage.removeItem("icsa-aviso"); setTimeout(function () { avisar(avisoPendiente); }, 300); }
+  } catch (e) { /* sin almacenamiento */ }
+  function irYRecargar(hash) { history.replaceState(null, "", hash); CU.recargarCatalogo(); }
   function msgError(e) { return MSG[e && e.codigo] || "No se ha podido completar. Inténtalo de nuevo."; }
   function fecha(iso, hora) {
     var d = iso ? new Date(iso) : null;
@@ -1229,7 +1252,7 @@
         return '<option value="' + esc(val) + '"' + (val === v ? " selected" : "") + ">" + esc(txt) + "</option>";
       }).join("") + "</select>";
     } else if (s.tipo === "area") {
-      control = "<textarea" + attrs + ' maxlength="' + s.max + '" rows="3">' + esc(v) + "</textarea>";
+      control = "<textarea" + attrs + ' maxlength="' + s.max + '" rows="' + (s.filasArea || 3) + '"' + (s.mono ? ' class="mono" spellcheck="false"' : "") + ">" + esc(v) + "</textarea>";
     } else {
       var tipo = s.tipo || "text";
       control = "<input" + attrs + ' type="' + (tipo === "usuario" ? "text" : tipo) + '" maxlength="' + s.max + '" autocomplete="' + (s.ac || "off") + '"' +
@@ -1398,8 +1421,26 @@
       '<p class="form-error" role="alert" hidden></p><div class="form-acciones"><button class="boton" type="submit">Guardar</button></div></form>' +
       '<form class="form-cta caja" data-cta-form="clave" novalidate><h2>Cambiar la contraseña</h2>' + usuarioOculto(c) + campos(SPEC.clave, {}, "mc") +
       '<p class="form-error" role="alert" hidden></p><div class="form-acciones"><button class="boton" type="submit">Cambiar la contraseña</button></div></form>' +
-      "</div></div>");
+      "</div>" + (CU.misPedidos ? '<section class="ceo__bloque" aria-labelledby="t-mis"><h2 id="t-mis">Mis pedidos</h2><div id="mis-pedidos"><p class="cargando" role="status">Cargando…</p></div></section>' : "") +
+      "</div>");
     if (prov) { var ac = document.getElementById("mc-actual"); if (ac) ac.focus(); }
+    else if (CU.misPedidos) cargarMisPedidos(turno);
+  }
+  function cargarMisPedidos(t) {
+    CU.misPedidos().then(function (l) {
+      var caja = document.getElementById("mis-pedidos");
+      if (t !== turno || !caja) return;
+      caja.innerHTML = !l.length ? '<p class="vacio">Todavía no has enviado ningún pedido desde el catálogo.</p>'
+        : '<div class="tabla-caja"><table class="tabla tabla--cuentas"><thead><tr><th scope="col">Pedido</th><th scope="col">Fecha</th><th scope="col">Cliente</th><th scope="col">Artículos</th><th scope="col">Estado</th></tr></thead><tbody>' +
+          l.map(function (x) {
+            var c = x.cliente || {};
+            return '<tr><td><a class="mono" href="' + enlacePedido(x) + '">' + esc(x.numero) + "</a></td><td>" + esc(fecha(x.creado, true)) + "</td>" +
+              "<td>" + esc(c.e || "") + "<small>" + esc(c.p || "") + "</small></td><td>" + esc(articulosPed(x)) + "</td><td>" + pastillaPed(x) + "</td></tr>";
+          }).join("") + "</tbody></table></div>";
+    }, function (e) {
+      var caja = document.getElementById("mis-pedidos");
+      if (caja && t === turno) caja.innerHTML = '<p class="vacio">' + esc(msgError(e)) + "</p>";
+    });
   }
   function enviarContacto(form) {
     var d = leerForm(form, SPEC.contacto, "mc");
@@ -1437,6 +1478,9 @@
     }
     if (sub === "cuenta" && id) fichaCeo(t, id);
     else if (sub === "nueva") nuevaCeo();
+    else if (sub === "pedidos") pedidosCeo(t);
+    else if (sub === "productos") productosCeo();
+    else if (sub === "producto") formProducto(id);
     else panelCeo(t);
   }
   function errorVista(e) {
@@ -1450,6 +1494,12 @@
     }
     if (e && e.codigo === "no-existe") { paginaAviso("Esa cuenta ya no existe", "Puede que se haya eliminado.", '<a class="boton" href="#/ceo">Volver al panel</a>'); return; }
     paginaAviso("No se han podido cargar las cuentas", msgError(e), '<a class="boton" href="#/ceo">Reintentar</a>');
+  }
+  // pestañas del panel CEO
+  function navCeo(actual) {
+    return '<nav class="ceo__nav" aria-label="Secciones del panel CEO">' + [["", "Equipo comercial"], ["pedidos", "Pedidos"], ["productos", "Productos"]].map(function (x) {
+      return '<a href="#/ceo' + (x[0] ? "/" + x[0] : "") + '"' + (x[0] === actual ? ' aria-current="page"' : "") + ">" + x[1] + "</a>";
+    }).join("") + "</nav>";
   }
   function cabezaCeo(titulo, sub, acciones) {
     return '<p class="ceo__sesion">Has entrado como <b>' + esc(CU.usuario(yoCta.email)) + '</b> · <a href="#/cuenta">Mi cuenta</a> · ' +
@@ -1508,12 +1558,12 @@
       cuentasCeo = l;
       document.title = "Panel CEO · Catálogo General ICSA España";
       app.innerHTML = '<div class="envoltura pagina ceo">' +
-        cabezaCeo("Equipo comercial", "Quién entra en el Catálogo General ICSA España y cuándo entró por última vez.",
+        cabezaCeo("Panel CEO", "Quién entra en el Catálogo General ICSA España, qué pedidos se hacen y qué productos se ven.",
           '<a class="boton" href="#/ceo/nueva">' + ICO.mas + "Nuevo comercial</a>" +
-          '<button class="boton boton--sec" type="button" data-cta-csv>' + ICO.descargar + "Exportar CSV</button>") +
+          '<button class="boton boton--sec" type="button" data-cta-csv>' + ICO.descargar + "Exportar CSV</button>") + navCeo("") +
         avisoDemo().replace("</span></p>", ' <button class="enlace" type="button" data-cta-reiniciar>Volver a las cuentas de prueba iniciales</button></span></p>') +
         resumenHTML(contarCuentas(l)) +
-        '<section class="ceo__bloque" aria-labelledby="t-todas"><h2 id="t-todas">Cuentas</h2>' +
+        '<section class="ceo__bloque" aria-labelledby="t-todas"><h2 id="t-todas">Cuentas del equipo comercial</h2>' +
         '<div class="ceo__filtros"><div class="campo campo--pedido"><label for="ceo-q">Buscar una cuenta</label>' +
         '<input id="ceo-q" type="search" data-cta-buscar autocomplete="off" placeholder="Nombre, usuario, teléfono, zona o agente" value="' + esc(estCeo.q) + '"></div></div>' +
         '<div id="ceo-tabla">' + tablaCuentasHTML() + "</div></section>" +
@@ -1674,28 +1724,230 @@
   function exportarCSV() {
     var cols = [["nombre", "Nombre"], ["email", "Usuario"], ["telefono", "Teléfono"], ["zona", "Zona"], ["agente", "Agente FactuSOL"],
       ["rol", "Rol"], ["estado", "Estado"], ["creada", "Alta"], ["ultimoAcceso", "Último acceso"]];
-    // evita que Excel tome como fórmula un texto escrito en la ficha
+    var valor = function (c, k) {
+      return k === "creada" || k === "ultimoAcceso" ? fecha(c[k]) : k === "estado" ? ESTADOS[c.estado] : k === "rol" ? ROLES[c.rol] : k === "email" ? CU.usuario(c.email) : c[k];
+    };
+    var l = filtradas();
+    descargarCSV("equipo-comercial", [cols.map(function (c) { return c[1]; })].concat(l.map(function (c) { return cols.map(function (k) { return valor(c, k[0]); }); })));
+    avisar("CSV con " + l.length + (l.length === 1 ? " cuenta" : " cuentas"));
+  }
+  function descargarCSV(nombre, filas) {
+    // evita que Excel tome como fórmula un texto escrito en la ficha o en el pedido
     var celda = function (x) {
       x = String(x == null ? "" : x);
       if (/^[=@\t\r]|^[+\-](?!\d)/.test(x)) x = "'" + x;
       return /[;"\n\r]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x;
     };
-    var valor = function (c, k) {
-      return k === "creada" || k === "ultimoAcceso" ? fecha(c[k]) : k === "estado" ? ESTADOS[c.estado] : k === "rol" ? ROLES[c.rol] : k === "email" ? CU.usuario(c.email) : c[k];
-    };
-    var l = filtradas();
-    var filas = [cols.map(function (c) { return c[1]; })].concat(l.map(function (c) { return cols.map(function (k) { return valor(c, k[0]); }); }));
     var blob = new Blob(["﻿" + filas.map(function (r) { return r.map(celda).join(";"); }).join("\r\n")], { type: "text/csv;charset=utf-8" });
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "equipo-comercial-catalogo-icsa-" + new Date().toISOString().slice(0, 10) + ".csv";
+    a.download = nombre + "-catalogo-icsa-" + new Date().toISOString().slice(0, 10) + ".csv";
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
-    avisar("CSV con " + l.length + (l.length === 1 ? " cuenta" : " cuentas"));
+  }
+
+  // ---- panel CEO › pedidos
+  var EST_PED = { recibido: "Recibido", "en-delsol": "En DELSOL", error: "Error al enviar a DELSOL", anulado: "Anulado" };
+  var estPed = { com: "", q: "" }, pedidosLista = [];
+  function enlacePedido(x) { return "#/pedido/" + b64Cod(x.datos) + "/" + x.control; }
+  function pastillaPed(x) { return '<span class="pastilla pastilla--' + esc(x.estado) + '">' + esc(EST_PED[x.estado] || x.estado) + "</span>" + (x.delsol_numero ? "<small>Nº " + esc(x.delsol_numero) + "</small>" : ""); }
+  function articulosPed(x) { return x.referencias + (x.referencias === 1 ? " ref." : " ref.") + " · " + x.unidades + (x.unidades === 1 ? " ud." : " uds."); }
+  function pedidosFiltrados() {
+    var q = plano(estPed.q.trim());
+    return pedidosLista.filter(function (x) {
+      if (estPed.com && x.usuario !== estPed.com) return false;
+      if (!q) return true;
+      var c = x.cliente || {};
+      return plano([x.numero, x.comercial, CU.usuario(x.usuario), x.agente, c.e, c.p, c.t, (x.lineas || []).map(function (l) { return l[0]; }).join(" ")].join(" ")).indexOf(q) >= 0;
+    });
+  }
+  function tablaPedidosHTML() {
+    var l = pedidosFiltrados();
+    var cab = '<p class="ceo__cuenta" role="status">' + l.length + (l.length === 1 ? " pedido" : " pedidos") +
+      (estPed.com || estPed.q.trim() ? ' <button class="enlace" type="button" data-ped-todos>Ver todos</button>' : "") + "</p>";
+    if (!pedidosLista.length) return '<p class="vacio">Todavía no hay pedidos. Aparecen aquí en cuanto un comercial envía uno desde el catálogo.</p>';
+    if (!l.length) return cab + '<p class="vacio">Ningún pedido con ese filtro.</p>';
+    return cab + '<div class="tabla-caja"><table class="tabla tabla--cuentas"><thead><tr><th scope="col">Pedido</th><th scope="col">Fecha</th><th scope="col">Comercial</th>' +
+      '<th scope="col">Cliente</th><th scope="col">Artículos</th><th scope="col">Estado</th></tr></thead><tbody>' +
+      l.map(function (x) {
+        var c = x.cliente || {};
+        return '<tr><td><a class="mono" href="' + enlacePedido(x) + '">' + esc(x.numero) + "</a></td>" +
+          '<td><span title="' + esc(fecha(x.creado, true)) + '">' + esc(haceCuanto(x.creado)) + "</span></td>" +
+          "<td><b>" + esc(x.comercial || CU.usuario(x.usuario)) + "</b><small>" + esc(CU.usuario(x.usuario)) + (x.agente ? " · agente " + esc(x.agente) : "") + "</small></td>" +
+          "<td>" + esc(c.e || "") + "<small>" + esc([c.p, c.t].filter(Boolean).join(" · ")) + "</small></td>" +
+          "<td>" + esc(articulosPed(x)) + "</td><td>" + pastillaPed(x) + "</td></tr>";
+      }).join("") + "</tbody></table></div>";
+  }
+  function pedidosCeo(t) {
+    return CU.pedidosCeo().then(function (l) {
+      if (t !== turno) return;
+      pedidosLista = l;
+      var coms = {}, hoy = new Date().toDateString(), mes = new Date().getFullYear() + "-" + new Date().getMonth();
+      l.forEach(function (x) { coms[x.usuario] = x.comercial || CU.usuario(x.usuario); });
+      if (estPed.com && !coms[estPed.com]) estPed.com = "";
+      var cuenta = function (fn) { return l.filter(fn).length; };
+      var nHoy = cuenta(function (x) { return new Date(x.creado).toDateString() === hoy; });
+      var nMes = cuenta(function (x) { var d = new Date(x.creado); return d.getFullYear() + "-" + d.getMonth() === mes; });
+      document.title = "Pedidos · Panel CEO · Catálogo General ICSA España";
+      app.innerHTML = '<div class="envoltura pagina ceo">' +
+        cabezaCeo("Panel CEO", "Los pedidos enviados desde el catálogo: quién los hizo, para qué cliente y qué llevan.",
+          '<button class="boton boton--sec" type="button" data-cta-csv-pedidos' + (l.length ? "" : " disabled") + ">" + ICO.descargar + "Exportar CSV</button>") +
+        navCeo("pedidos") + avisoDemo() +
+        '<ul class="resumen resumen--fijo" aria-label="Pedidos">' + [[nHoy, "Hoy"], [nMes, "Este mes"], [l.length, "En total"]].map(function (x) {
+          return '<li><div class="resumen__item"><strong>' + x[0] + "</strong><span>" + x[1] + "</span></div></li>";
+        }).join("") + "</ul>" +
+        '<section class="ceo__bloque" aria-labelledby="t-pedidos"><h2 id="t-pedidos">Pedidos</h2>' +
+        '<div class="ceo__filtros ceo__filtros--fila"><div class="campo campo--pedido"><label for="ped-com">Comercial</label><select id="ped-com" data-ped-com>' +
+        '<option value="">Todos</option>' + Object.keys(coms).sort(function (a, b) { return coms[a].localeCompare(coms[b], "es"); }).map(function (u) {
+          return '<option value="' + esc(u) + '"' + (u === estPed.com ? " selected" : "") + ">" + esc(coms[u]) + "</option>";
+        }).join("") + "</select></div>" +
+        '<div class="campo campo--pedido"><label for="ped-q">Buscar</label><input id="ped-q" type="search" data-ped-q autocomplete="off" placeholder="Número, cliente, comercial o código" value="' + esc(estPed.q) + '"></div></div>' +
+        '<div id="ped-tabla">' + tablaPedidosHTML() + "</div></section></div>";
+    }).catch(errorVista);
+  }
+  function exportarPedidosCSV() {
+    var l = pedidosFiltrados();
+    descargarCSV("pedidos", [["Número", "Fecha", "Comercial", "Usuario", "Agente", "Empresa", "Contacto", "Teléfono", "Correo", "Observaciones",
+      "Referencias", "Unidades", "Artículos (código x cantidad)", "Estado", "Nº en DELSOL"]].concat(l.map(function (x) {
+      var c = x.cliente || {};
+      return [x.numero, fecha(x.creado, true), x.comercial, CU.usuario(x.usuario), x.agente, c.e, c.p, c.t, c.m, c.o, x.referencias, x.unidades,
+        (x.lineas || []).map(function (li) { return li[0] + " x " + li[1]; }).join(" | "), EST_PED[x.estado] || x.estado, x.delsol_numero];
+    })));
+    avisar("CSV con " + l.length + (l.length === 1 ? " pedido" : " pedidos"));
+  }
+
+  // ---- panel CEO › productos: quitar del catálogo, volver a poner y añadir nuevos
+  var estProd = { fam: "", q: "" };
+  function codigosDe(p) {
+    return p.variantes.reduce(function (s, v) { var ci = idxCodigo(v); return s + v.filas.reduce(function (a, f) { return a + ci.filter(function (k) { return f[k]; }).length; }, 0); }, 0);
+  }
+  function todosProductos() {
+    return D.productos.map(function (p) { return { p: p, oculto: false }; }).concat((D.ocultos || []).map(function (p) { return { p: p, oculto: true }; }));
+  }
+  function productoPorId(id) { var x = todosProductos().find(function (y) { return y.p.id === id; }); return x || null; }
+  function tablaProductosHTML() {
+    var q = plano(estProd.q.trim());
+    var l = todosProductos().filter(function (x) {
+      return (!estProd.fam || x.p.fam === estProd.fam) && (!q || plano([x.p.nombre, x.p.mod, x.p.art, x.p.sub].join(" ")).indexOf(q) >= 0);
+    }).sort(function (a, b) {
+      return D.familias.findIndex(function (f) { return f.id === a.p.fam; }) - D.familias.findIndex(function (f) { return f.id === b.p.fam; }) ||
+        (a.oculto - b.oculto) || a.p.nombre.localeCompare(b.p.nombre, "es");
+    });
+    var nOc = l.filter(function (x) { return x.oculto; }).length;
+    var cab = '<p class="ceo__cuenta" role="status">' + l.length + (l.length === 1 ? " producto" : " productos") + (nOc ? " · " + nOc + (nOc === 1 ? " quitado" : " quitados") : "") + "</p>";
+    if (!l.length) return cab + '<p class="vacio">Ningún producto con ese filtro.</p>';
+    return cab + '<div class="tabla-caja"><table class="tabla tabla--cuentas"><thead><tr><th scope="col"><span class="oculto">Foto</span></th><th scope="col">Producto</th>' +
+      '<th scope="col">Familia</th><th scope="col">Códigos</th><th scope="col">En el catálogo</th><th scope="col">Acciones</th></tr></thead><tbody>' +
+      l.map(function (x) {
+        var p = x.p, nombre = esc(p.mod + " " + p.art) + " · " + esc(p.nombre);
+        return '<tr' + (x.oculto ? ' class="fila-oculta"' : "") + '><td><img class="prod-mini" src="' + esc(p.foto.mini) + '" alt="" loading="lazy"></td>' +
+          "<td>" + (x.oculto ? "<b>" + nombre + "</b>" : '<a class="celda-nombre" href="#/p/' + esc(p.id) + '"><b>' + nombre + "</b></a>") +
+          (p.nuevo ? ' <span class="etiqueta">Añadido</span>' : "") + "<small>" + esc(p.sub || "") + "</small></td>" +
+          "<td>" + esc(FAM[p.fam] ? FAM[p.fam].nombre : p.fam) + '</td><td class="mono">' + codigosDe(p) + "</td>" +
+          '<td><span class="pastilla pastilla--' + (x.oculto ? "bloqueada" : "activa") + '">' + (x.oculto ? "Quitado" : "Se ve") + "</span></td>" +
+          '<td><div class="acciones-fila"><button class="boton boton--fila' + (x.oculto ? "" : " boton--sec") + '" type="button" data-cta-prod="' + esc(p.id) + '" data-ocultar="' + (x.oculto ? "0" : "1") +
+          '" data-nombre="' + esc(p.nombre) + '" aria-label="' + (x.oculto ? "Volver a poner " : "Quitar del catálogo ") + esc(p.nombre) + '">' + (x.oculto ? "Volver a poner" : "Quitar") + "</button>" +
+          (p.nuevo ? '<a class="boton boton--sec boton--fila" href="#/ceo/producto/' + esc(p.id) + '" aria-label="Editar ' + esc(p.nombre) + '">Editar</a>' : "") + "</div></td></tr>";
+      }).join("") + "</tbody></table></div>";
+  }
+  function productosCeo() {
+    document.title = "Productos · Panel CEO · Catálogo General ICSA España";
+    app.innerHTML = '<div class="envoltura pagina ceo">' +
+      cabezaCeo("Panel CEO", "Quita del catálogo lo que ya no se vende y añade productos nuevos con su foto real.",
+        '<a class="boton" href="#/ceo/producto/nuevo">' + ICO.mas + "Añadir producto</a>") +
+      navCeo("productos") + avisoDemo() +
+      '<p class="nota">' + ICO.info + "<span>Quitar un producto lo esconde del catálogo y del buscador para todos los comerciales. Se puede volver a poner cuando quieras. " +
+      "Los productos que añades aquí se pueden editar o borrar.</span></p>" +
+      '<section class="ceo__bloque" aria-labelledby="t-prod"><h2 id="t-prod">Productos</h2>' +
+      '<div class="ceo__filtros ceo__filtros--fila"><div class="campo campo--pedido"><label for="prod-fam">Familia</label><select id="prod-fam" data-prod-fam><option value="">Todas</option>' +
+      D.familias.map(function (f) { return '<option value="' + esc(f.id) + '"' + (f.id === estProd.fam ? " selected" : "") + ">" + esc(f.nombre) + "</option>"; }).join("") + "</select></div>" +
+      '<div class="campo campo--pedido"><label for="prod-q">Buscar</label><input id="prod-q" type="search" data-prod-q autocomplete="off" placeholder="Nombre, modelo o artículo" value="' + esc(estProd.q) + '"></div></div>' +
+      '<div id="prod-tabla">' + tablaProductosHTML() + "</div></section></div>";
+  }
+  function cambiarProducto(b) {
+    var id = b.getAttribute("data-cta-prod"), ocultar = b.getAttribute("data-ocultar") === "1", n = b.getAttribute("data-nombre");
+    if (ocultar && !window.confirm("¿Quitar «" + n + "» del catálogo? Nadie lo verá hasta que lo vuelvas a poner.")) return;
+    b.disabled = true;
+    CU.ocultarProducto(id, ocultar).then(function () {
+      avisarTrasRecargar((ocultar ? "Quitado del catálogo: " : "Vuelve a estar en el catálogo: ") + n);
+      irYRecargar("#/ceo/productos");
+    }, function (e) { b.disabled = false; avisar(msgError(e)); });
+  }
+  // formulario de producto nuevo o de uno añadido antes
+  var P_SPEC = [
+    { k: "fam", t: "Familia", obl: true, tipo: "select", sinOpcional: true, ops: [] },
+    { k: "mod", t: "Modelo (MOD)", obl: true, max: 20, ayuda: "Como en el catálogo de ICSA, por ejemplo «S10»." },
+    { k: "art", t: "Artículo (ART.)", obl: true, max: 30, ayuda: "Por ejemplo «HS10»." },
+    { k: "nombre", t: "Nombre", obl: true, max: 80, ancho: true, ayuda: "Por ejemplo «Cilindro de alta seguridad S10»." },
+    { k: "sub", t: "Descripción breve", max: 160, ancho: true },
+    { k: "filas", t: "Referencias", obl: true, tipo: "area", max: 30000, ancho: true, filasArea: 8, mono: true,
+      ayuda: "Una por línea: el código y, después de un punto y coma o un tabulador, su descripción (medida, acabado...). Se puede pegar desde Excel." }
+  ];
+  function leerFilas(txt) {
+    var filas = [], malas = [];
+    String(txt || "").split(/\r?\n/).forEach(function (linea, n) {
+      if (!linea.trim()) return;
+      var partes = linea.split(/\t|;/), cod = partes.shift().trim(), desc = partes.join(" ").replace(/\s+/g, " ").trim();
+      if (!cod || cod.length > 40 || desc.length > 120) malas.push(n + 1); else filas.push([cod, desc]);
+    });
+    return { filas: filas, malas: malas };
+  }
+  function formProducto(id) {
+    var x = id && id !== "nuevo" ? productoPorId(id) : null;
+    if (id && id !== "nuevo" && (!x || !x.p.nuevo)) {
+      paginaAviso("Ese producto no se puede editar", "Solo se editan los productos añadidos desde el panel. Los del catálogo de ICSA se pueden quitar o volver a poner.", '<a class="boton" href="#/ceo/productos">Volver a productos</a>');
+      return;
+    }
+    var p = x && x.p, d = p ? { fam: p.fam, mod: p.mod, art: p.art, nombre: p.nombre, sub: p.sub, filas: p.variantes[0].filas.map(function (f) { return f[0] + "; " + f[1]; }).join("\n") } : { fam: estProd.fam };
+    P_SPEC[0].ops = D.familias.map(function (f) { return [f.id, f.nombre]; });
+    document.title = (p ? "Editar " + p.nombre : "Añadir producto") + " · Panel CEO · Catálogo General ICSA España";
+    app.innerHTML = '<div class="envoltura pagina ceo"><nav class="migas" aria-label="Ruta"><a href="#/ceo/productos">Productos</a> › ' + (p ? esc(p.nombre) : "Añadir producto") + "</nav>" +
+      cabezaCeo(p ? esc(p.nombre) : "Añadir producto", p ? "Producto añadido desde el panel." : "Se verá en su familia, en el buscador y en el pedido, como los del catálogo.", "") + avisoDemo() +
+      '<form class="form-cta form-cta--medio" data-cta-form="producto" data-id="' + (p ? esc(p.id) : "") + '" novalidate>' +
+      '<fieldset><legend>Producto</legend><div class="form-rejilla">' + campos(P_SPEC.slice(0, 5), d, "pr") + "</div></fieldset>" +
+      '<fieldset><legend>Foto</legend><div class="form-rejilla"><div class="campo campo--pedido campo--ancho"><label for="pr-foto">Foto real del producto' + (p ? ' <span class="opcional">(solo si la cambias)</span>' : "") + "</label>" +
+      '<input id="pr-foto" name="foto" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="pr-foto-ayuda err-pr-foto"' + (p ? "" : " required") + ">" +
+      '<span class="campo__ayuda" id="pr-foto-ayuda">JPG, PNG o WebP. Se reduce sola antes de subirla.</span><span class="campo__error" id="err-pr-foto" aria-live="polite"></span>' +
+      '<img class="foto-prev" id="pr-prev" alt="Vista previa de la foto"' + (p ? ' src="' + esc(p.foto.src) + '"' : " hidden") + "></div></div></fieldset>" +
+      '<fieldset><legend>Referencias</legend><div class="form-rejilla">' + campos(P_SPEC.slice(5), d, "pr") + '<p class="vista-filas" id="pr-cuenta" aria-live="polite"></p></div></fieldset>' +
+      '<p class="form-error" role="alert" hidden></p><div class="form-acciones"><button class="boton" type="submit">' + (p ? "Guardar cambios" : "Añadir al catálogo") + '</button><a href="#/ceo/productos">Cancelar</a></div></form>' +
+      (p ? '<div class="caja ficha-cta__lado"><h2>Borrar el producto</h2><p>Lo borra del catálogo. Si solo quieres que no se vea durante un tiempo, mejor quítalo desde la lista.</p>' +
+        '<button class="boton boton--peligro" type="button" data-cta-prod-eliminar="' + esc(p.id) + '" data-nombre="' + esc(p.nombre) + '">' + ICO.borrar + "Borrar el producto</button></div>" : "") + "</div>";
+    contarFilasProducto();
+  }
+  function contarFilasProducto() {
+    var ta = document.getElementById("pr-filas"), out = document.getElementById("pr-cuenta");
+    if (!ta || !out) return;
+    var r = leerFilas(ta.value);
+    out.textContent = r.filas.length + (r.filas.length === 1 ? " referencia" : " referencias") + (r.malas.length ? ". Revisa la línea " + r.malas.slice(0, 5).join(", ") + ": falta el código o es demasiado largo." : ".");
+  }
+  function enviarProducto(form) {
+    var id = form.getAttribute("data-id"), d = leerForm(form, P_SPEC, "pr");
+    if (!d) return;
+    var r = leerFilas(d.filas), ta = document.getElementById("pr-filas"), foto = document.getElementById("pr-foto"), archivo = foto.files && foto.files[0];
+    if (!r.filas.length || r.malas.length || r.filas.length > 300) {
+      marcarError(ta, r.filas.length > 300 ? "Como mucho 300 referencias." : r.malas.length ? "Revisa la línea " + r.malas.slice(0, 5).join(", ") + "." : "Escribe al menos una referencia.");
+      ta.focus(); return;
+    }
+    var actual = id ? productoPorId(id) : null;
+    if (!archivo && !actual) { marcarError(foto, "Falta la foto."); foto.focus(); return; }
+    marcarError(foto, "");
+    errorForm(form, "");
+    var fin = ocupado(form, archivo ? "Subiendo la foto…" : "Guardando…");
+    var fotoLista = archivo
+      ? CU.reducirFoto(archivo, CU.tamFoto || 1600).then(function (f) { return CU.subirFoto(f.blob).then(function (url) { return { foto: url, foto_w: f.w, foto_h: f.h }; }); })
+      : Promise.resolve({ foto: actual.p.foto.src, foto_w: actual.p.foto.w, foto_h: actual.p.foto.h });
+    fotoLista.then(function (f) {
+      return CU.guardarProducto({ id: id || "", fam: d.fam, mod: d.mod, art: d.art, nombre: d.nombre, sub: d.sub, foto: f.foto, foto_w: f.foto_w, foto_h: f.foto_h, filas: r.filas });
+    }).then(function (nid) {
+      avisarTrasRecargar(id ? "Producto guardado" : "Producto añadido al catálogo");
+      var oculto = actual && actual.oculto;
+      irYRecargar(oculto ? "#/ceo/productos" : "#/p/" + encodeURIComponent(nid));
+    }, function (e) { fin(); errorForm(form, msgError(e)); });
   }
 
   // ---- eventos de las pantallas de cuentas
-  var ENVIOS = { entrar: enviarEntrar, contacto: enviarContacto, clave: enviarClave, ficha: enviarFicha, nueva: enviarNueva };
+  var ENVIOS = { entrar: enviarEntrar, contacto: enviarContacto, clave: enviarClave, ficha: enviarFicha, nueva: enviarNueva, producto: enviarProducto };
   app.addEventListener("submit", function (ev) {
     var form = ev.target.closest("[data-cta-form]");
     if (!form) return;
@@ -1703,8 +1955,27 @@
     if (!form.hasAttribute("aria-busy")) ENVIOS[form.getAttribute("data-cta-form")](form);
   });
   app.addEventListener("click", function (ev) {
-    var b = ev.target.closest("[data-cta-ver],[data-cta-salir],[data-cta-filtro],[data-cta-estado],[data-cta-clave],[data-cta-eliminar],[data-cta-csv],[data-cta-reiniciar],[data-cta-demo],[data-cta-delsol]");
+    var b = ev.target.closest("[data-cta-ver],[data-cta-salir],[data-cta-filtro],[data-cta-estado],[data-cta-clave],[data-cta-eliminar],[data-cta-csv],[data-cta-reiniciar],[data-cta-demo],[data-cta-delsol],[data-cta-csv-pedidos],[data-ped-todos],[data-cta-prod],[data-cta-prod-eliminar]");
     if (!b) return;
+    if (b.hasAttribute("data-cta-csv-pedidos")) { exportarPedidosCSV(); return; }
+    if (b.hasAttribute("data-ped-todos")) {
+      estPed = { com: "", q: "" };
+      var pc = document.getElementById("ped-com"), pq = document.getElementById("ped-q");
+      if (pc) pc.value = ""; if (pq) { pq.value = ""; pq.focus(); }
+      document.getElementById("ped-tabla").innerHTML = tablaPedidosHTML();
+      return;
+    }
+    if (b.hasAttribute("data-cta-prod")) { cambiarProducto(b); return; }
+    if (b.hasAttribute("data-cta-prod-eliminar")) {
+      var nb = b.getAttribute("data-nombre");
+      if (!window.confirm("¿Borrar «" + nb + "»? No se puede deshacer.")) return;
+      b.disabled = true;
+      CU.eliminarProducto(b.getAttribute("data-cta-prod-eliminar")).then(function () {
+        avisarTrasRecargar("Producto borrado: " + nb);
+        irYRecargar("#/ceo/productos");
+      }, function (e) { b.disabled = false; avisar(msgError(e)); });
+      return;
+    }
     if (b.hasAttribute("data-cta-delsol")) {
       if (b.getAttribute("data-cta-delsol") === "probar") probarDelsol(); else sincronizarDelsol();
       return;
@@ -1759,6 +2030,29 @@
   app.addEventListener("input", function (ev) {
     var el = ev.target;
     if (el.closest && el.closest("[data-cta-form]") && el.getAttribute("aria-invalid") === "true") marcarError(el, "");
+    if (el.id === "pr-filas") contarFilasProducto();
+    if (el.id === "pr-foto" && el.files && el.files[0]) {
+      var pv = document.getElementById("pr-prev");
+      if (pv) { if (pv.src && pv.src.indexOf("blob:") === 0) URL.revokeObjectURL(pv.src); pv.src = URL.createObjectURL(el.files[0]); pv.hidden = false; }
+    }
+    if (el.hasAttribute("data-ped-com") || el.hasAttribute("data-ped-q")) {
+      clearTimeout(tCeo);
+      tCeo = setTimeout(function () {
+        estPed.com = (document.getElementById("ped-com") || {}).value || "";
+        estPed.q = (document.getElementById("ped-q") || {}).value || "";
+        document.getElementById("ped-tabla").innerHTML = tablaPedidosHTML();
+      }, 120);
+      return;
+    }
+    if (el.hasAttribute("data-prod-fam") || el.hasAttribute("data-prod-q")) {
+      clearTimeout(tCeo);
+      tCeo = setTimeout(function () {
+        estProd.fam = (document.getElementById("prod-fam") || {}).value || "";
+        estProd.q = (document.getElementById("prod-q") || {}).value || "";
+        document.getElementById("prod-tabla").innerHTML = tablaProductosHTML();
+      }, 120);
+      return;
+    }
     if (!el.hasAttribute("data-cta-buscar")) return;
     clearTimeout(tCeo);
     tCeo = setTimeout(function () { estCeo.q = el.value; document.getElementById("ceo-tabla").innerHTML = tablaCuentasHTML(); }, 120);
@@ -1791,6 +2085,7 @@
     if (/^(acceso|cuenta|ceo)$/.test(seg[0] || "")) rutaCuentas(seg, params);
     else if (seg[0] === "f" && FAM[seg[1]]) vistaFamilia(seg[1]);
     else if (seg[0] === "p" && PROD[seg[1]]) mantener = vistaProducto(PROD[seg[1]], seg[2], params.get("ref"), params.get("compat"));
+    else if (seg[0] === "p" && seg[1]) { marcarNav("__ninguna"); paginaAviso("Este producto ya no está en el catálogo", "Puede que Sebalcab lo haya quitado. Búscalo por su código o mira en su familia.", '<a class="boton" href="#/">Ir al catálogo</a>'); }
     else if (seg[0] === "compatibilidades") vistaCompat(params.get("q"), params.get("m"));
     else if (seg[0] === "pedido") vistaPedido(seg[1], seg[2]);
     else if (seg[0] === "buscar" && seg[1]) vistaBusqueda(seg.slice(1).join("/"));

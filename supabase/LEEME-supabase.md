@@ -7,6 +7,7 @@ Todo lo que necesita el catálogo para que las cuentas sean de verdad:
 | `migrations/20261125180000_cuentas_comerciales.sql` | Tabla de cuentas, permisos y las funciones que usa cada comercial para leer y cambiar lo suyo |
 | `functions/panel-ceo/index.ts` | Función del servidor para todo lo del panel CEO: crear comerciales, contraseñas provisionales, bloquear, eliminar |
 | `primer-ceo.sql` | Convierte en CEO el primer usuario. Lleva el correo del CEO, así que solo está en este Mac (no se sube a GitHub) |
+| `migrations/20261127120000_pedidos_y_productos.sql` | Registro de pedidos (`registrar_pedido`, `mis_pedidos`, `pedidos_ceo`), productos quitados y nuevos (`catalogo_extra`, `ocultar_producto`, `guardar_producto`, `eliminar_producto`) y el almacén público `productos` para sus fotos (solo el CEO sube) |
 | `accesos-equipo.md` | Usuarios y contraseñas iniciales del equipo, para repartirlos. Solo en este Mac |
 | `alta-equipo.sql` | Alta inicial del CEO y de los 11 agentes de FactuSOL (usuario en Auth y ficha). Lleva datos y contraseñas: solo en este Mac |
 | `config.toml` | Configuración mínima para la herramienta `supabase` |

@@ -12,6 +12,10 @@
    con él. Las cuentas nuevas o con la contraseña restablecida llevan claveProvisional: hasta que la cambian en
    «Mi cuenta», el catálogo no deja ver nada más.
 
+   También guarda los pedidos que se envían (registro para el CEO y «Mis pedidos») y aplica al catálogo los productos
+   que el CEO quita o añade: se guardan en este navegador y se aplican al cargar, antes de que app.js lea el catálogo;
+   si en el servidor han cambiado, la página se recarga una vez.
+
    Todas las funciones devuelven una promesa. Los errores llevan e.codigo:
    credenciales, bloqueada, existe, permiso, no-existe, propia, datos, red, servidor, muchos-intentos,
    misma-clave, clave-debil; y los de DELSOL (delsol, delsol-login, delsol-sin-configurar...), con e.detalle. */
@@ -44,6 +48,60 @@
   };
   API.aCorreo = aCorreo;
   document.documentElement.classList.toggle("cuentas", !!MODO); // con cuentas, el catálogo pide entrar
+
+  // ---- productos quitados y nuevos (los gestiona el CEO): se aplican a window.ICSA antes de que app.js lo lea
+  var CLAVE_EXTRA = "icsa-catalogo-extra-" + MODO, extraAplicado = "", extraRevisado = false;
+  function aplicarExtra() {
+    var D = window.ICSA, x = null;
+    if (!D || !MODO) return;
+    D.ocultos = [];
+    try { extraAplicado = localStorage.getItem(CLAVE_EXTRA) || ""; x = extraAplicado ? JSON.parse(extraAplicado) : null; } catch (e) { x = null; }
+    if (!x) return;
+    var fams = {}, oc = {};
+    D.familias.forEach(function (f) { fams[f.id] = true; });
+    (x.ocultos || []).forEach(function (id) { oc[id] = true; });
+    D.productos = D.productos.filter(function (p) { if (oc[p.id]) { D.ocultos.push(p); return false; } return true; });
+    (x.nuevos || []).forEach(function (n) {
+      if (!fams[n.fam] || !n.filas || !n.filas.length) return;
+      var p = {
+        id: n.id, fam: n.fam, mod: n.mod, art: n.art, nombre: n.nombre, sub: n.sub || "", pag: null, destacado: "", nuevo: true,
+        foto: { src: n.foto, mini: n.foto, w: n.foto_w, h: n.foto_h, orig: [n.foto_w, n.foto_h] }, fotos: [], ficha: [],
+        variantes: [{ id: "v1", nombre: n.nombre, pag: null, cols: ["Código", "Descripción"], filas: n.filas, art: n.art }]
+      };
+      if (oc[p.id]) D.ocultos.push(p); else D.productos.push(p);
+    });
+  }
+  aplicarExtra();
+  // guarda lo que dice el servidor; true si cambia lo aplicado (entonces hay que recargar para verlo)
+  function guardarExtra(x) {
+    var txt = JSON.stringify({ ocultos: (x && x.ocultos) || [], nuevos: (x && x.nuevos) || [] });
+    if (txt === extraAplicado || (!extraAplicado && txt === '{"ocultos":[],"nuevos":[]}')) return false;
+    try { localStorage.setItem(CLAVE_EXTRA, txt); } catch (e) { return false; }
+    return true;
+  }
+  // una vez por visita, con la sesión abierta: si el CEO ha cambiado productos, recarga para aplicarlo
+  function revisarExtra() {
+    if (extraRevisado || !API.catalogoExtra) return;
+    extraRevisado = true;
+    API.catalogoExtra().then(function (x) { if (x && guardarExtra(x)) location.reload(); }, function () { extraRevisado = false; });
+  }
+  API.recargarCatalogo = function () { location.reload(); };
+  // foto reducida en el navegador antes de subirla: { blob, w, h }
+  API.reducirFoto = function (archivo, max) {
+    return new Promise(function (ok, mal) {
+      var img = new Image(), url = URL.createObjectURL(archivo);
+      img.onload = function () {
+        var k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        var w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+        var c = document.createElement("canvas"); c.width = w; c.height = h;
+        var g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) { if (b) ok({ blob: b, w: w, h: h }); else mal(new Error("foto")); }, "image/jpeg", 0.86);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); var e = new Error("foto"); e.codigo = "foto"; mal(e); };
+      img.src = url;
+    });
+  };
   if (MODO === "supabase") { modoSupabase(); return; }
   if (MODO !== "demo") return; // sin servidor configurado y fuera de local: las pantallas de cuentas no se muestran
 
@@ -128,7 +186,7 @@
     return c && c.estado === "activa" ? c : null;
   }
   function abrirSesion(c) {
-    c.ultimoAcceso = ahora(); guardar();
+    c.ultimoAcceso = ahora(); guardar(); revisarExtra();
     try { localStorage.setItem(CLAVE_SESION, JSON.stringify({ id: c.id })); } catch (e) { /* sin almacenamiento */ }
     avisarCambio();
     return espera(copia(c));
@@ -144,7 +202,7 @@
   });
 
   API.alCambiar = function (f) { oyentes.push(f); };
-  API.sesion = function () { return leer().then(function () { return copia(yo()); }); };
+  API.sesion = function () { return leer().then(function () { var c = yo(); if (c) revisarExtra(); return copia(c); }); };
   API.entrar = function (email, clave) {
     return leer().then(function () {
       var c = porEmail(email);
@@ -242,6 +300,69 @@
       return espera(true);
     });
   };
+  // ---- pedidos (modo demo: en este navegador)
+  function lista() { return leer().then(function () { var c = yo(); return c && !c.claveProvisional ? c : fallo("permiso"); }); }
+  API.registrarPedido = function (txt, control) {
+    return lista().then(function (c) {
+      var o;
+      try { o = JSON.parse(txt); } catch (e) { return fallo("datos"); }
+      if (!o || !/^P\d{6}-[A-Z0-9]{4}$/.test(o.n) || !Array.isArray(o.i) || !o.i.length) return fallo("datos");
+      datos.pedidos = datos.pedidos || [];
+      var ya = datos.pedidos.find(function (x) { return x.numero === o.n; });
+      if (ya) return ya.cuenta === c.id && ya.datos === txt ? espera({ numero: ya.numero, creado: ya.creado, estado: ya.estado }) : fallo("existe");
+      var r = {
+        numero: o.n, creado: ahora(), cuenta: c.id, comercial: c.nombre, usuario: c.email, agente: c.agente, cliente: o.c || {}, lineas: o.i,
+        referencias: o.i.length, unidades: o.i.reduce(function (s, x) { return s + (+x[1] || 0); }, 0), estado: "recibido",
+        delsol_numero: "", delsol_error: "", datos: txt, control: control
+      };
+      datos.pedidos.unshift(r); guardar();
+      return espera({ numero: r.numero, creado: r.creado, estado: r.estado });
+    });
+  };
+  API.misPedidos = function () {
+    return lista().then(function (c) { return copia((datos.pedidos || []).filter(function (x) { return x.cuenta === c.id; })); });
+  };
+  API.pedidosCeo = function () { return soloCeo().then(function () { return espera(copia(datos.pedidos || [])); }); };
+  // ---- productos quitados y nuevos (modo demo: en este navegador; las fotos van dentro, reducidas)
+  function extraDemo() { datos.extra = datos.extra || { ocultos: [], nuevos: [] }; return datos.extra; }
+  API.catalogoExtra = function () { return leer().then(function () { return yo() ? copia(extraDemo()) : null; }); };
+  API.ocultarProducto = function (id, ocultar) {
+    return soloCeo().then(function () {
+      var x = extraDemo(), i = x.ocultos.indexOf(id);
+      if (ocultar && i < 0) x.ocultos.push(id);
+      if (!ocultar && i >= 0) x.ocultos.splice(i, 1);
+      x.ocultos.sort(); guardar(); guardarExtra(x);
+      return espera(copia(x));
+    });
+  };
+  API.guardarProducto = function (p) {
+    return soloCeo().then(function () {
+      var x = extraDemo();
+      if (!p.fam || !p.mod || !p.art || !p.nombre || !p.foto || !p.filas || !p.filas.length) return fallo("datos");
+      var n = { id: p.id || "n-" + String(p.mod + "-" + p.art).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) + "-" + nuevoId().slice(1, 6),
+        fam: p.fam, mod: p.mod, art: p.art, nombre: p.nombre, sub: p.sub || "", foto: p.foto, foto_w: p.foto_w, foto_h: p.foto_h, filas: p.filas };
+      var i = x.nuevos.findIndex(function (y) { return y.id === n.id; });
+      if (p.id && i < 0) return fallo("no-existe");
+      if (i >= 0) x.nuevos[i] = n; else x.nuevos.push(n);
+      guardar(); guardarExtra(x);
+      return espera(n.id);
+    });
+  };
+  API.eliminarProducto = function (id) {
+    return soloCeo().then(function () {
+      var x = extraDemo(), i = x.nuevos.findIndex(function (y) { return y.id === id; });
+      if (i < 0) return fallo("no-existe");
+      x.nuevos.splice(i, 1);
+      x.ocultos = x.ocultos.filter(function (o) { return o !== id; });
+      guardar(); guardarExtra(x);
+      return espera(true);
+    });
+  };
+  API.subirFoto = function (blob) {
+    return new Promise(function (ok, mal) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = mal; r.readAsDataURL(blob); });
+  };
+  API.tamFoto = 800; // en el modo demo la foto va dentro del navegador: más pequeña
+
   // precios y stock de DELSOL: solo con el servidor de cuentas
   API.delsol = function () { return fallo("no-disponible"); };
   API.precios = function () { return Promise.resolve([]); };
@@ -316,7 +437,7 @@
       return conSesion("/rest/v1/rpc/" + nombre, args).then(function (r) {
         if (r.ok) return r.datos;
         var t = textoError(r);
-        return fallo(r.estado === 401 || /permiso/.test(t) ? "permiso" : /datos/.test(t) ? "datos" : "servidor");
+        return fallo(r.estado === 401 || /permiso/.test(t) ? "permiso" : /datos/.test(t) ? "datos" : /no-existe/.test(t) ? "no-existe" : /existe/.test(t) ? "existe" : "servidor");
       });
     }
     // funciones del servidor del CEO: «panel-ceo» (cuentas) y «sincronizar-delsol» (precios y stock)
@@ -349,6 +470,7 @@
       if (comprobada && Date.now() - comprobada < VIGENCIA) return Promise.resolve(copia(cuenta));
       return rpc("mi_cuenta").then(function (c) {
         if (!c) cerrar(); // bloqueada, eliminada o sin ficha
+        else revisarExtra();
         return ponerCuenta(c);
       }, function (e) {
         if (e.codigo === "permiso") { cerrar(); return null; }
@@ -364,7 +486,7 @@
         deToken(r.datos, email);
         return rpc("registrar_acceso").then(function (c) {
           if (!c) { cerrar(); return fallo("bloqueada"); }
-          ponerCuenta(c); avisarCambio();
+          ponerCuenta(c); avisarCambio(); revisarExtra();
           return copia(c);
         });
       });
@@ -410,6 +532,29 @@
     API.restablecerClave = function (id) { return panel("restablecer", { id: id }); };
     API.eliminar = function (id) { return panel("eliminar", { id: id }); };
     API.delsol = function (accion, extra) { return funcion("sincronizar-delsol", accion, extra); };
+    // pedidos
+    API.registrarPedido = function (txt, control) { return rpc("registrar_pedido", { p_datos: txt, p_control: control }); };
+    API.misPedidos = function () { return rpc("mis_pedidos").then(function (l) { return l || []; }); };
+    API.pedidosCeo = function () { return rpc("pedidos_ceo").then(function (l) { return l == null ? fallo("permiso") : l; }); };
+    // productos quitados y nuevos
+    API.catalogoExtra = function () { return rpc("catalogo_extra"); };
+    API.ocultarProducto = function (id, ocultar) { return rpc("ocultar_producto", { p_id: id, p_ocultar: !!ocultar }).then(function (x) { guardarExtra(x); return x; }); };
+    API.guardarProducto = function (p) { return rpc("guardar_producto", { p: p }).then(function (r) { guardarExtra(r.extra); return r.id; }); };
+    API.eliminarProducto = function (id) { return rpc("eliminar_producto", { p_id: id }).then(function (x) { guardarExtra(x); return true; }); };
+    // sube la foto al almacén público «productos» (solo el CEO puede) y devuelve su dirección
+    API.subirFoto = function (blob) {
+      var nombre = "n/" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8) + ".jpg";
+      return token().then(function (tk) {
+        if (!tk) return fallo("permiso");
+        return fetch(BASE + "/storage/v1/object/productos/" + nombre, {
+          method: "POST", headers: { apikey: CLAVE_PUB, Authorization: "Bearer " + tk, "Content-Type": "image/jpeg", "x-upsert": "false" }, body: blob
+        }).then(function (r) {
+          if (r.ok) return BASE + "/storage/v1/object/public/productos/" + nombre;
+          return fallo(r.status === 401 || r.status === 403 ? "permiso" : r.status === 413 ? "foto-grande" : "servidor");
+        }, function () { return fallo("red"); });
+      });
+    };
+    API.tamFoto = 1600;
     // precio y stock de los artículos enlazados con el catálogo: [{ ref, codigo, precio, stock, leido }]
     API.precios = function () { return rpc("precios_catalogo").then(function (l) { return l || []; }); };
   }
