@@ -526,6 +526,10 @@ table.tabla { border-collapse: separate; border-spacing: 0; width: 100%; font-si
 .tabla--cuentas .fuera { font-family: var(--fuente); }
 .celda-nombre { text-decoration: none; display: inline-block; }
 .boton--fila { height: 34px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
+.delsol { max-width: 760px; }
+.delsol > p { margin: 0 0 8px; }
+.delsol__resultado:not(:empty) { margin-top: 12px; border-top: 1px solid var(--linea); padding-top: 12px; font-size: 14px; }
+.delsol__resultado details p { margin: 6px 0 0; overflow-wrap: anywhere; }
 .celda-nombre b { font-weight: 600; }
 .celda-nombre:hover b { text-decoration: underline; }
 .pastilla { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 10px; border: 1px solid transparent; white-space: nowrap; }

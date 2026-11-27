@@ -113,6 +113,9 @@ Hoy el bloqueo es de la pantalla: los archivos del catálogo (`data/catalogo.js`
 públicos en GitHub Pages para quien sepa la dirección. Para cerrarlos del todo, hay que pasarlos a un almacén privado
 de Supabase y que la web los pida con la sesión abierta, igual que los precios y el stock que vendrán de FactuSOL.
 
+Precios y stock: preparada la lectura de DELSOL (solo artículos 55/) en el Panel CEO, a falta de las credenciales de
+la API. Pasos en `supabase/LEEME-supabase.md`, apartado «Precios y stock de DELSOL».
+
 Antes de publicar: visto bueno de Albert al diseño.
 
 ## Abrirlo

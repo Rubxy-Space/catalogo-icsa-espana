@@ -14,7 +14,7 @@
 
    Todas las funciones devuelven una promesa. Los errores llevan e.codigo:
    credenciales, bloqueada, existe, permiso, no-existe, propia, datos, red, servidor, muchos-intentos,
-   misma-clave, clave-debil. */
+   misma-clave, clave-debil; y los de DELSOL (delsol, delsol-login, delsol-sin-configurar...), con e.detalle. */
 (function () {
   "use strict";
 
@@ -53,7 +53,7 @@
   var EDITABLES = ["nombre", "telefono", "email", "zona", "agente", "notas", "rol", "estado"];
   var PROPIOS = ["nombre", "telefono"]; // lo que un comercial puede cambiar de su propia cuenta
 
-  function fallo(codigo, msg) { var e = new Error(msg || codigo); e.codigo = codigo; return Promise.reject(e); }
+  function fallo(codigo, msg, detalle) { var e = new Error(msg || codigo); e.codigo = codigo; e.detalle = detalle || ""; return Promise.reject(e); }
   function espera(v) { return new Promise(function (r) { setTimeout(function () { r(v); }, 220); }); }
   function ahora() { return new Date().toISOString(); }
   function normEmail(s) { return aCorreo(s); }
@@ -242,6 +242,9 @@
       return espera(true);
     });
   };
+  // precios y stock de DELSOL: solo con el servidor de cuentas
+  API.delsol = function () { return fallo("no-disponible"); };
+  API.precios = function () { return Promise.resolve([]); };
   // atajo del modo de prueba: abre la sesión de la cuenta inventada de ese rol sin escribir la contraseña
   API.entrarDemo = function (rol) {
     return leer().then(function () {
@@ -316,14 +319,16 @@
         return fallo(r.estado === 401 || /permiso/.test(t) ? "permiso" : /datos/.test(t) ? "datos" : "servidor");
       });
     }
-    function panel(accion, extra) {
+    // funciones del servidor del CEO: «panel-ceo» (cuentas) y «sincronizar-delsol» (precios y stock)
+    function funcion(nombre, accion, extra) {
       var cuerpo = { accion: accion };
       for (var k in extra || {}) cuerpo[k] = extra[k];
-      return conSesion("/functions/v1/panel-ceo", cuerpo).then(function (r) {
+      return conSesion("/functions/v1/" + nombre, cuerpo).then(function (r) {
         if (r.datos && r.datos.ok) return r.datos.datos;
-        return fallo((r.datos && r.datos.codigo) || (r.estado === 401 ? "permiso" : "servidor"));
+        return fallo((r.datos && r.datos.codigo) || (r.estado === 401 ? "permiso" : "servidor"), null, r.datos && r.datos.detalle);
       });
     }
+    function panel(accion, extra) { return funcion("panel-ceo", accion, extra); }
     function ponerCuenta(c) { cuenta = c || null; comprobada = Date.now(); return copia(cuenta); }
     function avisarCambio() { var c = copia(cuenta); oyentes.forEach(function (f) { f(c); }); }
     function cerrar() {
@@ -404,5 +409,8 @@
     };
     API.restablecerClave = function (id) { return panel("restablecer", { id: id }); };
     API.eliminar = function (id) { return panel("eliminar", { id: id }); };
+    API.delsol = function (accion, extra) { return funcion("sincronizar-delsol", accion, extra); };
+    // precio y stock de los artículos enlazados con el catálogo: [{ ref, codigo, precio, stock, leido }]
+    API.precios = function () { return rpc("precios_catalogo").then(function (l) { return l || []; }); };
   }
 })();

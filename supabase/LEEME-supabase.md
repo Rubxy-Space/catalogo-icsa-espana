@@ -89,3 +89,41 @@ permisos por defecto en las tablas nuevas, y la función del panel (rol `service
 Hoy las cuentas solo ocultan el catálogo en la pantalla: `data/catalogo.js` y las fotos siguen siendo públicos en
 GitHub Pages. Para cerrarlos del todo, hay que subirlos a un almacén privado de Supabase (Storage) y que la web
 los pida con la sesión abierta. El catálogo con fotos pesa unos 4,4 MB y el plan gratuito da 1 GB.
+
+## Precios y stock de DELSOL (preparado el 27/11/2026)
+
+Sebalcab usa TeamSystem DELSOL en la nube, con la API DELSOL. De DELSOL solo se leen los artículos cuyo código empieza
+por **55/**, que son los de ICSA, y de ellos solo el precio de una tarifa y el stock. Nada de clientes ni de otras marcas.
+
+| Archivo | Qué es |
+|---|---|
+| `migrations/20261127090000_precios_delsol.sql` | Tabla `articulos_delsol` (código 55/, ficha del catálogo, precio, stock) y `sincronizaciones`, cerradas con la clave pública; `precios_catalogo()` para las cuentas activas |
+| `functions/sincronizar-delsol/index.ts` | Entra en DELSOL y lee precio y stock artículo a artículo. Solo la lanza el CEO desde su panel |
+| `guardar-credenciales-delsol.sh` | Pide las credenciales de la API en Terminal y las guarda como secretos de Supabase, sin dejarlas en ningún archivo |
+| `../_generador/cargar_articulos_55.py` | Crea `_factusol/cargar-articulos-55.sql` con los 401 artículos 55/ y su equivalencia en el catálogo (datos internos: no se suben) |
+
+Ya está subido al proyecto: tablas, función y los 401 artículos (234 enlazados con su ficha del catálogo).
+
+Cuando DELSOL mande el código de fabricante y las credenciales:
+1. En DELSOL, Archivo › Seguridad › Acceso por API › Nuevo: código de fabricante y su correo › Activar.
+2. En Terminal, desde la carpeta del catálogo:
+
+   ```bash
+   bash supabase/guardar-credenciales-delsol.sh
+   ```
+
+3. Panel CEO › «Precios y stock de DELSOL» › **Probar la conexión**. Enseña el precio y el stock de un artículo y las
+   columnas que devuelve DELSOL: si no salen `PRELTA` (precio) o `DISSTO`/`ACTSTO` (stock), hay que cambiar los nombres
+   en `T` de la función.
+4. **Actualizar ahora** lee los 401 artículos, en tramos si hace falta.
+
+Lo que hay que saber:
+- La API pública solo tiene `Autenticar` y `LeerRegistro`, que da un registro por llamada: unas 800 llamadas por
+  actualización. Si DELSOL da al desarrollador una consulta de varios registros, se cambia por esa.
+- Los códigos llevan «/». Si DELSOL no los acepta en la dirección, la función prueba con `LIKE` y «_» en su lugar.
+- La lista de artículos 55/ sale del emparejamiento. Un artículo 55/ nuevo en DELSOL hay que añadirlo: se vuelve a sacar
+  el listado, se empareja y se carga otra vez con `cargar_articulos_55.py` (no borra precios).
+- El catálogo todavía no enseña precios: `precios_catalogo()` ya los da a las cuentas activas, falta decidir cómo se ven.
+
+Probado el 27/11/2026 contra una imitación de la API DELSOL: credenciales malas, token caducado, códigos con varias
+barras, filtro con «/» rechazado, artículos sin precio y la actualización en dos tramos. Falta probarlo con DELSOL.

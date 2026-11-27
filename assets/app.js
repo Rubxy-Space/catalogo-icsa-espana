@@ -1170,7 +1170,13 @@
     red: "No hay conexión con el servidor de cuentas. Revisa internet y vuelve a probar.",
     "muchos-intentos": "Demasiados intentos seguidos. Espera unos minutos y vuelve a probar.",
     "misma-clave": "La contraseña nueva tiene que ser distinta de la actual.",
-    "clave-debil": "Esa contraseña no vale: prueba con una más larga, con letras y números."
+    "clave-debil": "Esa contraseña no vale: prueba con una más larga, con letras y números.",
+    "no-disponible": "Solo funciona con el servidor de cuentas conectado, no en el modo de prueba.",
+    "delsol-sin-configurar": "Faltan las credenciales de la API DELSOL en Supabase.",
+    "delsol-login": "DELSOL no ha aceptado las credenciales: revisa el código de fabricante, el de cliente, la base de datos y la contraseña.",
+    "delsol": "DELSOL no ha respondido bien. Prueba otra vez en unos minutos.",
+    "delsol-config": "La tarifa o el almacén guardados para DELSOL no son válidos.",
+    "delsol-sin-articulos": "Todavía no está cargada la lista de artículos 55/."
   };
   function msgError(e) { return MSG[e && e.codigo] || "No se ha podido completar. Inténtalo de nuevo."; }
   function fecha(iso, hora) {
@@ -1510,8 +1516,66 @@
         '<section class="ceo__bloque" aria-labelledby="t-todas"><h2 id="t-todas">Cuentas</h2>' +
         '<div class="ceo__filtros"><div class="campo campo--pedido"><label for="ceo-q">Buscar una cuenta</label>' +
         '<input id="ceo-q" type="search" data-cta-buscar autocomplete="off" placeholder="Nombre, usuario, teléfono, zona o agente" value="' + esc(estCeo.q) + '"></div></div>' +
-        '<div id="ceo-tabla">' + tablaCuentasHTML() + "</div></section></div>";
+        '<div id="ceo-tabla">' + tablaCuentasHTML() + "</div></section>" +
+        '<section class="ceo__bloque" aria-labelledby="t-delsol"><h2 id="t-delsol">Precios y stock de DELSOL</h2>' +
+        '<div class="caja delsol" id="ceo-delsol"><p class="cargando" role="status">Cargando…</p></div></section></div>';
+      pintarDelsol(t);
     }).catch(errorVista);
+  }
+
+  // ---- precios y stock de DELSOL (artículos 55/): estado, probar la conexión y actualizar
+  var euros = function (n) { return n == null ? "sin precio" : n.toLocaleString("es-ES", { style: "currency", currency: "EUR" }); };
+  function pintarDelsol(t, resultado) {
+    var caja = document.getElementById("ceo-delsol");
+    if (!caja) return;
+    CU.delsol("estado").then(function (e) {
+      if (t !== turno || !document.getElementById("ceo-delsol")) return;
+      var u = e.ultima;
+      caja.innerHTML = (e.configurada ? "" : '<p class="nota">' + ICO.info + "<span>Faltan las credenciales de la API DELSOL. Cuando DELSOL te las mande, " +
+          "guárdalas con <span class=\"mono\">bash supabase/guardar-credenciales-delsol.sh</span> desde la carpeta del catálogo.</span></p>") +
+        "<p>" + e.articulos + " artículos ICSA (55/), " + e.conPareja + " enlazados con su ficha del catálogo. " +
+        (e.leidos ? e.leidos + " con precio y stock leídos." : "Todavía no se ha leído ningún precio.") + "</p>" +
+        (u ? '<p class="plano-pie">Última actualización: ' + esc(fecha(u.fin || u.inicio, true)) + (u.por ? " por " + esc(CU.usuario(u.por)) : "") +
+          " · " + u.leidos + " leídos" + (u.errores ? ", " + u.errores + " con error" : "") + "</p>" : "") +
+        '<div class="form-acciones"><button class="boton boton--sec" type="button" data-cta-delsol="probar"' + (e.configurada ? "" : " disabled") + ">Probar la conexión</button>" +
+        '<button class="boton" type="button" data-cta-delsol="sincronizar"' + (e.configurada && e.articulos ? "" : " disabled") + ">Actualizar ahora</button></div>" +
+        '<div class="delsol__resultado" id="delsol-resultado" role="status">' + (resultado || "") + "</div>";
+    }, function (e) {
+      if (t !== turno) return;
+      caja.innerHTML = '<p class="nota">' + ICO.info + "<span>" + esc(msgError(e)) + "</span></p>";
+    });
+  }
+  function resultadoDelsol(html) { var r = document.getElementById("delsol-resultado"); if (r) r.innerHTML = html; }
+  function botonesDelsol(activos) {
+    Array.prototype.forEach.call(app.querySelectorAll("[data-cta-delsol]"), function (b) { b.disabled = !activos; });
+  }
+  function errorDelsol(e) {
+    return "<p><b>" + esc(msgError(e)) + "</b>" + (e && e.detalle ? ' <span class="fuera">(' + esc(e.detalle) + ")</span>" : "") + "</p>";
+  }
+  function probarDelsol() {
+    botonesDelsol(false);
+    resultadoDelsol('<p class="cargando">Entrando en DELSOL…</p>');
+    CU.delsol("probar").then(function (r) {
+      var col = function (t2, l) { return l.length ? "<p><b>" + t2 + ":</b> " + esc(l.join(", ")) + "</p>" : ""; };
+      resultadoDelsol("<p><b>Conexión correcta.</b> " + esc(r.codigo) + (r.encontrado ? " · " + esc(r.descripcion) : " · no aparece en DELSOL") +
+        " · " + esc(euros(r.precio)) + " · stock " + (r.stock == null ? "sin dato" : esc(String(r.stock))) + "</p>" +
+        '<details><summary>Columnas que devuelve DELSOL</summary>' + col("Artículo", r.columnas.articulo) + col("Tarifa", r.columnas.tarifa) +
+        col("Stock", r.columnas.stock) + "<p>Filtro: " + esc(r.filtro) + "</p></details>");
+      botonesDelsol(true);
+    }, function (e) { resultadoDelsol(errorDelsol(e)); botonesDelsol(true); });
+  }
+  function sincronizarDelsol() {
+    var t = turno, leidos = 0, errores = 0;
+    botonesDelsol(false);
+    (function tramo(desde) {
+      resultadoDelsol('<p class="cargando">Leyendo precios y stock en DELSOL… ' + leidos + " leídos</p>");
+      CU.delsol("sincronizar", { desde: desde }).then(function (r) {
+        leidos += r.leidos; errores += r.errores;
+        if (r.siguiente != null && t === turno) return tramo(r.siguiente);
+        avisar("Precios y stock actualizados");
+        pintarDelsol(turno, "<p><b>Hecho:</b> " + leidos + " artículos leídos" + (errores ? "; " + errores + " no se han podido leer y se reintentan en la próxima actualización" : "") + ".</p>");
+      }, function (e) { resultadoDelsol(errorDelsol(e)); botonesDelsol(true); });
+    })(0);
   }
   function repintarCeo(foco) {
     var y = window.scrollY, h = location.hash, t = ++turno;
@@ -1639,8 +1703,12 @@
     if (!form.hasAttribute("aria-busy")) ENVIOS[form.getAttribute("data-cta-form")](form);
   });
   app.addEventListener("click", function (ev) {
-    var b = ev.target.closest("[data-cta-ver],[data-cta-salir],[data-cta-filtro],[data-cta-estado],[data-cta-clave],[data-cta-eliminar],[data-cta-csv],[data-cta-reiniciar],[data-cta-demo]");
+    var b = ev.target.closest("[data-cta-ver],[data-cta-salir],[data-cta-filtro],[data-cta-estado],[data-cta-clave],[data-cta-eliminar],[data-cta-csv],[data-cta-reiniciar],[data-cta-demo],[data-cta-delsol]");
     if (!b) return;
+    if (b.hasAttribute("data-cta-delsol")) {
+      if (b.getAttribute("data-cta-delsol") === "probar") probarDelsol(); else sincronizarDelsol();
+      return;
+    }
     if (b.hasAttribute("data-cta-demo")) {
       var fe = app.querySelector('[data-cta-form="entrar"]');
       entrarDemo(b.getAttribute("data-cta-demo"), fe && fe.getAttribute("data-volver"));
