@@ -328,6 +328,20 @@
     return lista().then(function (c) { return copia((datos.pedidos || []).filter(function (x) { return x.cuenta === c.id; })); });
   };
   API.pedidosCeo = function () { return soloCeo().then(function () { return espera(copia(datos.pedidos || [])); }); };
+  API.revisarPedido = function (numero, estado, motivo) {
+    var vale = { recibido: 1, aprobado: 1, rechazado: 1 };
+    return soloCeo().then(function (ceo) {
+      motivo = String(motivo || "").trim();
+      if (!vale[estado] || motivo.length > 300) return fallo("datos");
+      var p = (datos.pedidos || []).find(function (x) { return x.numero === numero; });
+      if (!p) return fallo("no-existe");
+      if (!vale[p.estado]) return fallo("cerrado");
+      p.estado = estado; p.motivo = estado === "rechazado" ? motivo : "";
+      p.revisado = estado === "recibido" ? null : ahora(); p.revisado_por = estado === "recibido" ? "" : ceo.nombre || ceo.email;
+      guardar();
+      return espera({ numero: p.numero, estado: p.estado, revisado: p.revisado, revisado_por: p.revisado_por, motivo: p.motivo });
+    });
+  };
   // ---- productos quitados y nuevos (modo demo: en este navegador; las fotos van dentro, reducidas)
   function extraDemo() { datos.extra = datos.extra || { ocultos: [], nuevos: [] }; return datos.extra; }
   API.catalogoExtra = function () { return leer().then(function () { return yo() ? copia(extraDemo()) : null; }); };
@@ -458,7 +472,7 @@
       return conSesion("/rest/v1/rpc/" + nombre, args).then(function (r) {
         if (r.ok) return r.datos;
         var t = textoError(r);
-        return fallo(r.estado === 401 || /permiso/.test(t) ? "permiso" : /datos/.test(t) ? "datos" : /no-existe/.test(t) ? "no-existe" : /existe/.test(t) ? "existe" : "servidor");
+        return fallo(r.estado === 401 || /permiso/.test(t) ? "permiso" : /datos/.test(t) ? "datos" : /no-existe/.test(t) ? "no-existe" : /cerrado/.test(t) ? "cerrado" : /existe/.test(t) ? "existe" : "servidor");
       });
     }
     // funciones del servidor del CEO: «panel-ceo» (cuentas) y «sincronizar-delsol» (precios y stock)
@@ -557,6 +571,7 @@
     API.registrarPedido = function (txt, control) { return rpc("registrar_pedido", { p_datos: txt, p_control: control }); };
     API.misPedidos = function () { return rpc("mis_pedidos").then(function (l) { return l || []; }); };
     API.pedidosCeo = function () { return rpc("pedidos_ceo").then(function (l) { return l == null ? fallo("permiso") : l; }); };
+    API.revisarPedido = function (numero, estado, motivo) { return rpc("revisar_pedido", { p_numero: numero, p_estado: estado, p_motivo: motivo || "" }); };
     // productos quitados y nuevos
     API.catalogoExtra = function () { return rpc("catalogo_extra"); };
     API.ocultarProducto = function (id, ocultar) { return rpc("ocultar_producto", { p_id: id, p_ocultar: !!ocultar }).then(function (x) { guardarExtra(x); return x; }); };

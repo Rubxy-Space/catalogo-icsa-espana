@@ -533,15 +533,20 @@ table.tabla { border-collapse: separate; border-spacing: 0; width: 100%; font-si
 .ceo__nav a { padding: 10px 14px; text-decoration: none; color: var(--tinta-2); font-weight: 600; font-size: 14.5px; border-bottom: 3px solid transparent; white-space: nowrap; }
 .ceo__nav a:hover { color: var(--azul); }
 .ceo__nav a[aria-current="page"] { color: var(--azul); border-bottom-color: var(--azul); }
+.resumen--4 { grid-template-columns: repeat(4, minmax(0, 200px)); }
+.tabla--pedidos td small { white-space: normal; min-width: 11em; }
 .resumen--fijo .resumen__item, .resumen--fijo .resumen__item:hover { cursor: default; background: #fff; border-color: var(--linea); }
 .ceo__filtros--fila { display: flex; flex-wrap: wrap; gap: 12px; max-width: 720px; }
 .ceo__filtros--fila .campo { flex: 1 1 220px; }
 .ceo__filtros select { height: 44px; }
-.pastilla--recibido { background: var(--azul-claro); color: var(--azul-osc); border-color: var(--azul-borde); }
-.pastilla--en-delsol { background: var(--azul); color: #fff; }
-.pastilla--error { background: var(--aviso-fondo); color: var(--aviso); border-color: #f0c99a; }
-.pastilla--anulado { background: var(--tinta-2); color: #fff; }
+.pastilla.pastilla--recibido { background: var(--azul-claro); color: var(--azul-osc); border-color: var(--azul-borde); }
+.pastilla.pastilla--aprobado { background: #fff; color: var(--azul); border-color: var(--azul); }
+.pastilla.pastilla--rechazado { background: var(--tinta-2); color: #fff; }
+.pastilla.pastilla--en-delsol { background: var(--azul); color: #fff; }
+.pastilla.pastilla--error { background: var(--aviso-fondo); color: var(--aviso); border-color: #f0c99a; }
+.pastilla.pastilla--anulado { background: var(--tinta-2); color: #fff; }
 .tabla--cuentas td small { display: block; }
+.tabla--cuentas td small.txt-aviso { color: var(--aviso); font-weight: 600; }
 .prod-mini { width: 48px; height: 48px; object-fit: contain; border: 1px solid var(--linea-2); border-radius: 6px; background: #fff; display: block; }
 .fila-oculta td { background: var(--superficie); }
 .fila-oculta .prod-mini { opacity: .55; }
@@ -588,6 +593,7 @@ textarea.mono { font-family: var(--mono); font-size: 13px; }
   .boton-cuenta:not([hidden]) + .boton-lista { margin-left: 0; }
   .form-rejilla, .cuenta__forms { grid-template-columns: 1fr; }
   .resumen__item strong { font-size: 22px; }
+  .resumen--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ceo__acciones { width: 100%; }
   .ceo__acciones .boton { flex: 1 1 auto; justify-content: center; }
   .caja { padding: 16px; }

@@ -1248,6 +1248,7 @@
     "delsol-config": "La tarifa o el almacén guardados para DELSOL no son válidos.",
     "delsol-sin-articulos": "Todavía no está cargada la lista de artículos 55/.",
     "delsol-orden": "DELSOL no ha devuelto los clientes en orden. Avísame para cambiar la forma de leerlos.",
+    cerrado: "Ese pedido ya está en DELSOL y no se puede cambiar desde aquí.",
     foto: "No se ha podido leer la foto. Prueba con un JPG o PNG.",
     "foto-grande": "La foto es demasiado grande."
   };
@@ -1488,7 +1489,7 @@
       var caja = document.getElementById("mis-pedidos");
       if (t !== turno || !caja) return;
       caja.innerHTML = !l.length ? '<p class="vacio">Todavía no has enviado ningún pedido desde el catálogo.</p>'
-        : '<div class="tabla-caja"><table class="tabla tabla--cuentas"><thead><tr><th scope="col">Pedido</th><th scope="col">Fecha</th><th scope="col">Cliente</th><th scope="col">Artículos</th><th scope="col">Estado</th></tr></thead><tbody>' +
+        : '<div class="tabla-caja"><table class="tabla tabla--cuentas tabla--pedidos"><thead><tr><th scope="col">Pedido</th><th scope="col">Fecha</th><th scope="col">Cliente</th><th scope="col">Artículos</th><th scope="col">Estado</th></tr></thead><tbody>' +
           l.map(function (x) {
             var c = x.cliente || {};
             return '<tr><td><a class="mono" href="' + enlacePedido(x) + '">' + esc(x.numero) + "</a></td><td>" + esc(fecha(x.creado, true)) + "</td>" +
@@ -1824,15 +1825,37 @@
   }
 
   // ---- panel CEO › pedidos
-  var EST_PED = { recibido: "Recibido", "en-delsol": "En DELSOL", error: "Error al enviar a DELSOL", anulado: "Anulado" };
-  var estPed = { com: "", q: "" }, pedidosLista = [];
+  // un pedido entra «recibido» (pendiente); el CEO lo confirma o lo rechaza y solo los confirmados pasarán a DELSOL
+  var EST_PED = { recibido: "Pendiente", aprobado: "Confirmado", rechazado: "Rechazado", "en-delsol": "En DELSOL", error: "Error al pasar a DELSOL", anulado: "Anulado" };
+  var FILTRO_PED = { recibido: "Pendientes", aprobado: "Confirmados", rechazado: "Rechazados", "en-delsol": "En DELSOL" };
+  var REVISABLE = { recibido: 1, aprobado: 1, rechazado: 1 }; // lo que ya está en DELSOL no se cambia desde aquí
+  var HECHO_PED = { aprobado: "Pedido confirmado", rechazado: "Pedido rechazado", recibido: "Pedido otra vez pendiente" };
+  var estPed = { com: "", est: "", q: "" }, pedidosLista = [];
   function enlacePedido(x) { return "#/pedido/" + b64Cod(x.datos) + "/" + x.control; }
-  function pastillaPed(x) { return '<span class="pastilla pastilla--' + esc(x.estado) + '">' + esc(EST_PED[x.estado] || x.estado) + "</span>" + (x.delsol_numero ? "<small>Nº " + esc(x.delsol_numero) + "</small>" : ""); }
+  // el CEO ve quién lo revisó y cuándo; quien hizo el pedido ve «Pendiente de confirmar» y, si se rechaza, el motivo
+  function pastillaPed(x, paraCeo) {
+    var txt = x.estado === "recibido" && !paraCeo ? "Pendiente de confirmar" : EST_PED[x.estado] || x.estado, extra = [];
+    if (x.delsol_numero) extra.push("Nº " + x.delsol_numero);
+    if (paraCeo && x.revisado && (x.estado === "aprobado" || x.estado === "rechazado")) extra.push((x.revisado_por || "CEO") + " · " + haceCuanto(x.revisado));
+    if (paraCeo && x.estado === "aprobado") extra.push("Falta pasarlo a DELSOL");
+    if (x.estado === "rechazado" && x.motivo) extra.push("Motivo: " + x.motivo);
+    return '<span class="pastilla pastilla--' + esc(x.estado) + '">' + esc(txt) + "</span>" + extra.map(function (s) { return "<small>" + esc(s) + "</small>"; }).join("");
+  }
+  function accionesPed(x) {
+    var n = esc(x.numero), d = ' data-numero="' + n + '"';
+    if (x.estado === "recibido") return '<div class="acciones-fila">' +
+      '<button class="boton boton--fila" type="button" data-ped-revisar="aprobado"' + d + ' aria-label="Confirmar el pedido ' + n + '">Confirmar</button>' +
+      '<button class="boton boton--sec boton--fila" type="button" data-ped-revisar="rechazado"' + d + ' aria-label="Rechazar el pedido ' + n + '">Rechazar</button></div>';
+    if (REVISABLE[x.estado]) return '<button class="enlace" type="button" data-ped-revisar="recibido"' + d + ' aria-label="Volver a dejar pendiente el pedido ' + n + '">Volver a pendiente</button>';
+    return "";
+  }
+  function sinDelsolPed(x) { return x.sin_delsol > 0 ? '<small class="txt-aviso">' + x.sin_delsol + (x.sin_delsol === 1 ? " artículo sin enlazar en DELSOL" : " artículos sin enlazar en DELSOL") + "</small>" : ""; }
   function articulosPed(x) { return x.referencias + (x.referencias === 1 ? " ref." : " ref.") + " · " + x.unidades + (x.unidades === 1 ? " ud." : " uds."); }
   function pedidosFiltrados() {
     var q = plano(estPed.q.trim());
     return pedidosLista.filter(function (x) {
       if (estPed.com && x.usuario !== estPed.com) return false;
+      if (estPed.est && x.estado !== estPed.est) return false;
       if (!q) return true;
       var c = x.cliente || {};
       return plano([x.numero, x.comercial, CU.usuario(x.usuario), x.agente, c.e, c.p, c.t, (x.lineas || []).map(function (l) { return l[0]; }).join(" ")].join(" ")).indexOf(q) >= 0;
@@ -1841,43 +1864,79 @@
   function tablaPedidosHTML() {
     var l = pedidosFiltrados();
     var cab = '<p class="ceo__cuenta" role="status">' + l.length + (l.length === 1 ? " pedido" : " pedidos") +
-      (estPed.com || estPed.q.trim() ? ' <button class="enlace" type="button" data-ped-todos>Ver todos</button>' : "") + "</p>";
+      (estPed.com || estPed.est || estPed.q.trim() ? ' <button class="enlace" type="button" data-ped-todos>Ver todos</button>' : "") + "</p>";
     if (!pedidosLista.length) return '<p class="vacio">Todavía no hay pedidos. Aparecen aquí en cuanto un comercial envía uno desde el catálogo.</p>';
     if (!l.length) return cab + '<p class="vacio">Ningún pedido con ese filtro.</p>';
-    return cab + '<div class="tabla-caja"><table class="tabla tabla--cuentas"><thead><tr><th scope="col">Pedido</th><th scope="col">Fecha</th><th scope="col">Hecho por</th>' +
-      '<th scope="col">Cliente</th><th scope="col">Artículos</th><th scope="col">Estado</th></tr></thead><tbody>' +
+    return cab + '<div class="tabla-caja"><table class="tabla tabla--cuentas tabla--pedidos"><thead><tr><th scope="col">Pedido</th><th scope="col">Fecha</th><th scope="col">Hecho por</th>' +
+      '<th scope="col">Cliente</th><th scope="col">Artículos</th><th scope="col">Estado</th><th scope="col">Revisión</th></tr></thead><tbody>' +
       l.map(function (x) {
         var c = x.cliente || {};
-        return '<tr><td><a class="mono" href="' + enlacePedido(x) + '">' + esc(x.numero) + "</a></td>" +
+        return '<tr data-numero="' + esc(x.numero) + '"><td><a class="mono" href="' + enlacePedido(x) + '">' + esc(x.numero) + "</a></td>" +
           '<td><span title="' + esc(fecha(x.creado, true)) + '">' + esc(haceCuanto(x.creado)) + "</span></td>" +
           "<td><b>" + esc(x.comercial || CU.usuario(x.usuario)) + "</b><small>" + esc(ROLES[x.rol] || "Comercial") + (x.agente ? " · agente " + esc(x.agente) : "") + "</small></td>" +
           "<td>" + esc(c.e || "") + "<small>" + esc([x.cliente_delsol ? "DELSOL " + x.cliente_delsol : "", c.p, c.t].filter(Boolean).join(" · ")) + "</small></td>" +
-          "<td>" + esc(articulosPed(x)) + "</td><td>" + pastillaPed(x) + "</td></tr>";
+          "<td>" + esc(articulosPed(x)) + sinDelsolPed(x) + "</td><td>" + pastillaPed(x, true) + "</td><td>" + accionesPed(x) + "</td></tr>";
       }).join("") + "</tbody></table></div>";
+  }
+  function resumenPedidosHTML(l) {
+    var hoy = new Date().toDateString(), mes = new Date().getFullYear() + "-" + new Date().getMonth();
+    var cuenta = function (fn) { return l.filter(fn).length; };
+    var nPend = cuenta(function (x) { return x.estado === "recibido"; });
+    var nHoy = cuenta(function (x) { return new Date(x.creado).toDateString() === hoy; });
+    var nMes = cuenta(function (x) { var d = new Date(x.creado); return d.getFullYear() + "-" + d.getMonth() === mes; });
+    return '<ul class="resumen resumen--fijo resumen--4" id="ped-resumen" aria-label="Pedidos">' + [[nPend, "Pendientes"], [nHoy, "Hoy"], [nMes, "Este mes"], [l.length, "En total"]].map(function (x) {
+      return '<li><div class="resumen__item"><strong>' + x[0] + "</strong><span>" + x[1] + "</span></div></li>";
+    }).join("") + "</ul>";
+  }
+  // el CEO confirma, rechaza (con motivo opcional, que ve quien lo hizo) o vuelve a dejar pendiente un pedido
+  function revisarPedido(b) {
+    var n = b.getAttribute("data-numero"), est = b.getAttribute("data-ped-revisar"), motivo = "";
+    var x = pedidosLista.find(function (p) { return p.numero === n; });
+    if (!x || !REVISABLE[est]) return;
+    var quien = x.comercial || CU.usuario(x.usuario), para = (x.cliente || {}).e;
+    if (est === "aprobado") {
+      if (!window.confirm("¿Confirmar el pedido " + n + " de " + quien + (para ? " para " + para : "") + "?" +
+        (x.sin_delsol > 0 ? "\n\nOjo: " + (x.sin_delsol === 1 ? "1 artículo no está enlazado" : x.sin_delsol + " artículos no están enlazados") + " con su artículo de DELSOL." : "") +
+        "\n\nQuedará confirmado y listo para pasarlo a DELSOL.")) return;
+    } else if (est === "rechazado") {
+      motivo = window.prompt("¿Por qué rechazas el pedido " + n + "? Lo verá " + quien + ". Puedes dejarlo en blanco.", "");
+      if (motivo === null) return;
+      motivo = motivo.trim().slice(0, 300);
+    } else if (!window.confirm("¿Volver a dejar pendiente el pedido " + n + "?")) return;
+    b.disabled = true;
+    CU.revisarPedido(n, est, motivo).then(function (r) {
+      Object.assign(x, r);
+      var tabla = document.getElementById("ped-tabla"), res = document.getElementById("ped-resumen");
+      if (tabla) tabla.innerHTML = tablaPedidosHTML();
+      if (res) res.outerHTML = resumenPedidosHTML(pedidosLista);
+      var fila = tabla && tabla.querySelector('tr[data-numero="' + n + '"]');
+      var foco = fila && (fila.querySelector("[data-ped-revisar]") || fila.querySelector("a"));
+      if (foco) foco.focus();
+      avisar(HECHO_PED[est] + ": " + n);
+    }, function (e) {
+      b.disabled = false;
+      avisar(e.codigo === "no-existe" ? "Ese pedido ya no existe." : msgError(e));
+    });
   }
   function pedidosCeo(t) {
     return CU.pedidosCeo().then(function (l) {
       if (t !== turno) return;
       pedidosLista = l;
-      var coms = {}, hoy = new Date().toDateString(), mes = new Date().getFullYear() + "-" + new Date().getMonth();
+      var coms = {};
       l.forEach(function (x) { coms[x.usuario] = x.comercial || CU.usuario(x.usuario); });
       if (estPed.com && !coms[estPed.com]) estPed.com = "";
-      var cuenta = function (fn) { return l.filter(fn).length; };
-      var nHoy = cuenta(function (x) { return new Date(x.creado).toDateString() === hoy; });
-      var nMes = cuenta(function (x) { var d = new Date(x.creado); return d.getFullYear() + "-" + d.getMonth() === mes; });
       document.title = "Pedidos · Panel CEO · Catálogo General ICSA España";
       app.innerHTML = '<div class="envoltura pagina ceo">' +
-        cabezaCeo("Panel CEO", "Los pedidos enviados desde el catálogo: quién los hizo, para qué cliente y qué llevan.",
+        cabezaCeo("Panel CEO", "Los pedidos enviados desde el catálogo: quién los hizo, para qué cliente y qué llevan. Confírmalos o recházalos antes de que pasen a DELSOL.",
           '<button class="boton boton--sec" type="button" data-cta-csv-pedidos' + (l.length ? "" : " disabled") + ">" + ICO.descargar + "Exportar CSV</button>") +
-        navCeo("pedidos") + avisoDemo() +
-        '<ul class="resumen resumen--fijo" aria-label="Pedidos">' + [[nHoy, "Hoy"], [nMes, "Este mes"], [l.length, "En total"]].map(function (x) {
-          return '<li><div class="resumen__item"><strong>' + x[0] + "</strong><span>" + x[1] + "</span></div></li>";
-        }).join("") + "</ul>" +
+        navCeo("pedidos") + avisoDemo() + resumenPedidosHTML(l) +
         '<section class="ceo__bloque" aria-labelledby="t-pedidos"><h2 id="t-pedidos">Pedidos</h2>' +
         '<div class="ceo__filtros ceo__filtros--fila"><div class="campo campo--pedido"><label for="ped-com">Hecho por</label><select id="ped-com" data-ped-com>' +
         '<option value="">Todos</option>' + Object.keys(coms).sort(function (a, b) { return coms[a].localeCompare(coms[b], "es"); }).map(function (u) {
           return '<option value="' + esc(u) + '"' + (u === estPed.com ? " selected" : "") + ">" + esc(coms[u]) + "</option>";
         }).join("") + "</select></div>" +
+        '<div class="campo campo--pedido"><label for="ped-est">Estado</label><select id="ped-est" data-ped-est><option value="">Todos</option>' +
+        Object.keys(FILTRO_PED).map(function (k) { return '<option value="' + k + '"' + (k === estPed.est ? " selected" : "") + ">" + FILTRO_PED[k] + "</option>"; }).join("") + "</select></div>" +
         '<div class="campo campo--pedido"><label for="ped-q">Buscar</label><input id="ped-q" type="search" data-ped-q autocomplete="off" placeholder="Número, cliente, quién lo hizo o código" value="' + esc(estPed.q) + '"></div></div>' +
         '<div id="ped-tabla">' + tablaPedidosHTML() + "</div></section></div>";
     }).catch(errorVista);
@@ -1885,10 +1944,11 @@
   function exportarPedidosCSV() {
     var l = pedidosFiltrados();
     descargarCSV("pedidos", [["Número", "Fecha", "Hecho por", "Rol", "Usuario", "Agente", "Cliente en DELSOL", "Empresa", "Contacto", "Teléfono", "Correo", "Observaciones",
-      "Referencias", "Unidades", "Artículos (código x cantidad)", "Estado", "Nº en DELSOL"]].concat(l.map(function (x) {
+      "Referencias", "Unidades", "Artículos (código x cantidad)", "Sin enlazar en DELSOL", "Estado", "Revisado por", "Revisado", "Motivo", "Nº en DELSOL"]].concat(l.map(function (x) {
       var c = x.cliente || {};
       return [x.numero, fecha(x.creado, true), x.comercial, ROLES[x.rol] || "Comercial", CU.usuario(x.usuario), x.agente, x.cliente_delsol, c.e, c.p, c.t, c.m, c.o, x.referencias, x.unidades,
-        (x.lineas || []).map(function (li) { return li[0] + " x " + li[1]; }).join(" | "), EST_PED[x.estado] || x.estado, x.delsol_numero];
+        (x.lineas || []).map(function (li) { return li[0] + " x " + li[1]; }).join(" | "), x.sin_delsol == null ? "" : x.sin_delsol, EST_PED[x.estado] || x.estado,
+        x.revisado_por, fecha(x.revisado, true), x.motivo, x.delsol_numero];
     })));
     avisar("CSV con " + l.length + (l.length === 1 ? " pedido" : " pedidos"));
   }
@@ -2032,13 +2092,14 @@
     if (!form.hasAttribute("aria-busy")) ENVIOS[form.getAttribute("data-cta-form")](form);
   });
   app.addEventListener("click", function (ev) {
-    var b = ev.target.closest("[data-cta-ver],[data-cta-salir],[data-cta-filtro],[data-cta-estado],[data-cta-clave],[data-cta-eliminar],[data-cta-csv],[data-cta-reiniciar],[data-cta-demo],[data-cta-delsol],[data-cta-csv-pedidos],[data-ped-todos],[data-cta-prod],[data-cta-prod-eliminar]");
+    var b = ev.target.closest("[data-cta-ver],[data-cta-salir],[data-cta-filtro],[data-cta-estado],[data-cta-clave],[data-cta-eliminar],[data-cta-csv],[data-cta-reiniciar],[data-cta-demo],[data-cta-delsol],[data-cta-csv-pedidos],[data-ped-todos],[data-ped-revisar],[data-cta-prod],[data-cta-prod-eliminar]");
     if (!b) return;
     if (b.hasAttribute("data-cta-csv-pedidos")) { exportarPedidosCSV(); return; }
+    if (b.hasAttribute("data-ped-revisar")) { revisarPedido(b); return; }
     if (b.hasAttribute("data-ped-todos")) {
-      estPed = { com: "", q: "" };
-      var pc = document.getElementById("ped-com"), pq = document.getElementById("ped-q");
-      if (pc) pc.value = ""; if (pq) { pq.value = ""; pq.focus(); }
+      estPed = { com: "", est: "", q: "" };
+      var pc = document.getElementById("ped-com"), pe = document.getElementById("ped-est"), pq = document.getElementById("ped-q");
+      if (pc) pc.value = ""; if (pe) pe.value = ""; if (pq) { pq.value = ""; pq.focus(); }
       document.getElementById("ped-tabla").innerHTML = tablaPedidosHTML();
       return;
     }
@@ -2113,10 +2174,11 @@
       var pv = document.getElementById("pr-prev");
       if (pv) { if (pv.src && pv.src.indexOf("blob:") === 0) URL.revokeObjectURL(pv.src); pv.src = URL.createObjectURL(el.files[0]); pv.hidden = false; }
     }
-    if (el.hasAttribute("data-ped-com") || el.hasAttribute("data-ped-q")) {
+    if (el.hasAttribute("data-ped-com") || el.hasAttribute("data-ped-est") || el.hasAttribute("data-ped-q")) {
       clearTimeout(tCeo);
       tCeo = setTimeout(function () {
         estPed.com = (document.getElementById("ped-com") || {}).value || "";
+        estPed.est = (document.getElementById("ped-est") || {}).value || "";
         estPed.q = (document.getElementById("ped-q") || {}).value || "";
         document.getElementById("ped-tabla").innerHTML = tablaPedidosHTML();
       }, 120);

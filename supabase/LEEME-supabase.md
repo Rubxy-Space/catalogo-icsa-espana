@@ -133,4 +133,20 @@ Lo que hay que saber:
 - El catálogo todavía no enseña precios: `precios_catalogo()` ya los da a las cuentas activas, falta decidir cómo se ven.
 
 Probado el 27/11/2026 contra una imitación de la API DELSOL: credenciales malas, token caducado, códigos con varias
-barras, filtro con «/» rechazado, artículos sin precio y la actualización en dos tramos. Falta probarlo con DELSOL.
+barras, filtro con «/» rechazado, artículos sin precio y la actualización en dos tramos. Ya funciona con DELSOL de verdad.
+
+Clientes, comprobado con DELSOL el 27/11/2026: DELSOL rechaza «>» en el filtro (error 400 de ASP.NET), así que se
+leen con `CODCLI BETWEEN último+1 AND 999999999`. En cada salto de numeración se pregunta también por el hueco, por
+si DELSOL no los devolviera en orden. Primera lectura completa: 3335 clientes, del 2 al 5067.
+
+## Aprobación de pedidos (27/11/2026)
+
+Cada pedido que se envía desde el catálogo entra como **Pendiente**. En Panel CEO › Pedidos el CEO lo **confirma** o lo
+**rechaza** (con un motivo opcional que ve quien lo hizo en «Mis pedidos»), y puede volver a dejarlo pendiente mientras no
+esté en DELSOL. La tabla avisa de los artículos del pedido que no están enlazados con su artículo 55/ de DELSOL.
+
+- Base de datos: migración `20261127190000_aprobar_pedidos.sql` (estados `aprobado` y `rechazado`, quién y cuándo lo
+  revisó, motivo, y la función `revisar_pedido`, solo para el CEO).
+- Falta el último paso: pasar los confirmados a DELSOL como pedido de cliente. La API pública solo lee
+  (`Autenticar` y `LeerRegistro`), así que hay que pedir a DELSOL la forma de crear pedidos (F_PCL y sus líneas F_LPC).
+  En DELSOL no se toca nada más.
