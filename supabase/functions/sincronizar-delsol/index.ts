@@ -321,7 +321,8 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
     // los devuelva en orden. Si no admite BETWEEN, «igual»: CODCLI = n de uno en uno (en grupos), hasta HUECOS_MAX
     // números seguidos sin cliente.
     let modo = b.modo === "igual" ? "igual" : "mayor", huecos = Math.max(0, Number(b.huecos) || 0);
-    // tras 20 huecos comprobados sin nada dentro, DELSOL los da en orden y ya no se comprueban (la mitad de llamadas)
+    // se comprueban todos los huecos (en DELSOL de Sebalcab son unos 80: apenas 80 consultas más); «enOrden» solo cuenta
+    // los que estaban vacíos, y pasa a negativo si DELSOL devolvió alguno desordenado
     let enOrden = Math.max(0, Number(b.enOrden) || 0);
     let ultimo = desde, leidos = 0, fin = false, lote: Fila[] = [];
     async function guardar() {
@@ -353,7 +354,7 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
         let cod = Number(f[C.codigo]);
         if (!Number.isInteger(cod) || cod <= ultimo) { modo = "igual"; continue; } // respuesta rara: de uno en uno
         // ¿hay alguno más bajo en el hueco? (si DELSOL los diera desordenados, se toma el más bajo)
-        for (let vueltas = 0; enOrden < 20 && cod - ultimo > 1 && vueltas < 40; vueltas++) {
+        for (let vueltas = 0; cod - ultimo > 1 && vueltas < 40; vueltas++) {
           const g = await entre(ultimo + 1, cod - 1);
           const c2 = g ? Number(g[C.codigo]) : NaN;
           if (!g || !Number.isInteger(c2) || c2 <= ultimo || c2 >= cod) { if (vueltas === 0) enOrden++; break; }
