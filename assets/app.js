@@ -1211,7 +1211,7 @@
     nombre: { t: "Nombre y apellidos", obl: true, ac: "name", max: 60 },
     telefono: { t: "Teléfono", obl: true, tipo: "tel", ac: "tel", max: 20 },
     email: { t: "Usuario", obl: true, tipo: "usuario", ac: "username", max: 90 },
-    clave: { t: "Contraseña", obl: true, tipo: "password", ac: "new-password", max: 72, min: 8, ayuda: "Al menos 8 caracteres." },
+    clave: { t: "Contraseña", obl: true, tipo: "password", ac: "new-password", max: 72, min: 10, letrasNumeros: true, ayuda: "Al menos 10 caracteres, con letras y números." },
     zona: { t: "Zona", max: 80, ayuda: "Provincias o clientes que lleva, por ejemplo «Asturias y León»." },
     agente: { t: "Código de agente en FactuSOL", max: 8, num: true, ayuda: "El de su ficha de agente. Se usará cuando el catálogo se conecte con FactuSOL." },
     rol: { t: "Rol", sinOpcional: true, tipo: "select", ops: [["comercial", "Comercial de Sebalcab (ve todos los clientes)"], ["representante", "Representante (ve solo sus clientes)"],
@@ -1248,6 +1248,8 @@
     "delsol-config": "La tarifa o el almacén guardados para DELSOL no son válidos.",
     "delsol-sin-articulos": "Todavía no está cargada la lista de artículos 55/.",
     "delsol-orden": "DELSOL no ha devuelto los clientes en orden. Avísame para cambiar la forma de leerlos.",
+    "cliente-ajeno": "Ese cliente no está entre los tuyos en DELSOL. Búscalo en la lista de clientes.",
+    "muchos-pedidos": "Has enviado muchos pedidos en la última hora. Espera un poco o avisa a Sebalcab.",
     cerrado: "Ese pedido ya está en DELSOL y no se puede cambiar desde aquí.",
     foto: "No se ha podido leer la foto. Prueba con un JPG o PNG.",
     "foto-grande": "La foto es demasiado grande."
@@ -1341,6 +1343,7 @@
       else if (v && s.tipo === "usuario" && !CU.usuarioValido(v)) msg = "Usa solo letras, números, punto o guion, sin espacios; o un correo completo.";
       else if (v && s.tipo === "tel" && v.replace(/\D/g, "").length < 9) msg = "El teléfono necesita al menos 9 cifras.";
       else if (v && s.min && v.length < s.min) msg = "Necesita al menos " + s.min + " caracteres.";
+      else if (v && s.letrasNumeros && s.min && !(/[a-zA-Z]/.test(v) && /\d/.test(v))) msg = "Tiene que llevar letras y números.";
       else if (v && s.num && !/^\d+$/.test(v)) msg = "Escribe solo el número.";
       d[s.id || s.k] = v;
       marcarError(el, msg);

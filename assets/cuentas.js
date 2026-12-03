@@ -472,7 +472,7 @@
       return conSesion("/rest/v1/rpc/" + nombre, args).then(function (r) {
         if (r.ok) return r.datos;
         var t = textoError(r);
-        return fallo(r.estado === 401 || /permiso/.test(t) ? "permiso" : /datos/.test(t) ? "datos" : /no-existe/.test(t) ? "no-existe" : /cerrado/.test(t) ? "cerrado" : /existe/.test(t) ? "existe" : "servidor");
+        return fallo(/cliente-ajeno/.test(t) ? "cliente-ajeno" : /muchos-pedidos/.test(t) ? "muchos-pedidos" : r.estado === 401 || /permiso/.test(t) ? "permiso" : /datos/.test(t) ? "datos" : /no-existe/.test(t) ? "no-existe" : /cerrado/.test(t) ? "cerrado" : /existe/.test(t) ? "existe" : "servidor");
       });
     }
     // funciones del servidor del CEO: «panel-ceo» (cuentas) y «sincronizar-delsol» (precios y stock)

@@ -150,3 +150,16 @@ esté en DELSOL. La tabla avisa de los artículos del pedido que no están enlaz
 - Falta el último paso: pasar los confirmados a DELSOL como pedido de cliente. La API pública solo lee
   (`Autenticar` y `LeerRegistro`), así que hay que pedir a DELSOL la forma de crear pedidos (F_PCL y sus líneas F_LPC).
   En DELSOL no se toca nada más.
+
+## Seguridad (03/12/2026)
+
+- Pedidos: el servidor comprueba el cliente de DELSOL de cada pedido (un representante solo puede pedir para clientes
+  con su código de agente; comercial y CEO, para cualquiera que exista en DELSOL) y pone un tope de 30 pedidos por cuenta
+  en una hora. Migración `20261203100000_seguridad_pedidos.sql`, ya aplicada.
+- Contraseñas: la web pide al menos 10 caracteres con letras y números. En Supabase hay que ponerlo también a mano:
+  Authentication › Sign In / Providers › Email › «Minimum password length» 10 y «Password requirements» letras y números.
+  Las contraseñas que ya existen siguen valiendo; la regla se aplica al cambiarlas.
+- Web: cabecera CSP en `index.html` (solo scripts propios; solo habla con este proyecto de Supabase), el script de
+  arranque está en `assets/inicio.js`. Para IONOS, `.htaccess` fuerza https, añade las cabeceras de seguridad y no sirve
+  las carpetas de trabajo (`_factusol`, `_fuente`, `_generador`, `supabase`) aunque se suban por error.
+- Pendiente: Site URL de Authentication con el dominio definitivo y el secreto ORIGENES de las funciones con ese dominio.

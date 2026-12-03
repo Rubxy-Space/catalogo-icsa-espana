@@ -1,0 +1,31 @@
+# Catálogo General ICSA España · ajustes de seguridad para el hosting de IONOS (Apache)
+# En GitHub Pages este archivo no hace nada; allí la protección la dan la cabecera CSP de index.html y el https de GitHub.
+
+Options -Indexes
+ServerSignature Off
+
+# siempre por https
+RewriteEngine On
+RewriteCond %{HTTPS} !=on
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# lo que no es la web no se sirve aunque se suba por error (carpetas de trabajo, git, documentación, scripts)
+RewriteRule (^|/)\. - [F,L]
+RewriteRule ^(_factusol|_fuente|_generador|supabase)(/|$) - [F,L]
+RewriteRule \.(md|sql|sh|py|toml|csv|pdf|ts|bak|log)$ - [F,L]
+
+<IfModule mod_headers.c>
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+  Header always set Cross-Origin-Opener-Policy "same-origin"
+  Header always set Content-Security-Policy "frame-ancestors 'none'"
+  Header always set X-Robots-Tag "noindex, nofollow"
+  Header unset X-Powered-By
+  # index.html y la configuración siempre frescos, para que un cambio de seguridad llegue enseguida
+  <FilesMatch "(index\.html|config-cuentas\.js)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

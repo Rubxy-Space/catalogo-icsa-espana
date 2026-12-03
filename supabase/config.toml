@@ -12,6 +12,9 @@ verify_jwt = false
 site_url = "http://localhost:3000"
 additional_redirect_urls = []
 enable_signup = false # las cuentas solo las crea el CEO
+# contraseñas: al menos 10 caracteres, con letras y números (se pone a mano en Authentication > Sign In / Providers > Email)
+minimum_password_length = 10
+password_requirements = "letters_digits"
 
 [auth.mfa.totp]
 enroll_enabled = true

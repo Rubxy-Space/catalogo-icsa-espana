@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Catálogo General ICSA España · SBC Grupo Sebalcab</title>
 <meta name="description" content="Catálogo General ICSA España: cilindros, cerraduras, cierrapuertas, antipánicos y candados con foto real, medidas y código. Venta exclusivamente a profesionales. Distribuidor oficial SBC Grupo Sebalcab.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://ketaoqjxsqeczsefqzhf.supabase.co; connect-src 'self' https://ketaoqjxsqeczsefqzhf.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="theme-color" content="#034EA1">
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="img/marca/favicon-icsa.png">
@@ -13,12 +15,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/estilos.css?v=24">
 <script src="assets/config-cuentas.js?v=2"></script>
-<script>/* antes de pintar: sin franja de profesionales en portada y en la entrada, y con cuentas activas
-   (en local o con servidor configurado) el catálogo queda oculto hasta saber si hay sesión */
-(function (d, h, c) {
-  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.protocol === "file:" || c.modo || (c.url && c.clave)) d.classList.add("cuentas");
-  if (!/^#\/(f|p|compatibilidades|pedido|buscar|cuenta|ceo)(\/|\?|$)/.test(h)) d.classList.add("en-portada");
-})(document.documentElement, location.hash, window.ICSA_CUENTAS || {});</script>
+<script src="assets/inicio.js?v=1"></script>
 </head>
 <body>
 <a class="saltar" href="#app">Ir al contenido</a>
@@ -105,7 +102,7 @@
 
 <script src="data/catalogo.js?v=10"></script>
 <script src="assets/buscador.js?v=9"></script>
-<script src="assets/cuentas.js?v=13"></script>
-<script src="assets/app.js?v=31"></script>
+<script src="assets/cuentas.js?v=14"></script>
+<script src="assets/app.js?v=32"></script>
 </body>
 </html>
