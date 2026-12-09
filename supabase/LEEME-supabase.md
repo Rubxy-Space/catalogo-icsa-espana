@@ -163,3 +163,16 @@ esté en DELSOL. La tabla avisa de los artículos del pedido que no están enlaz
   arranque está en `assets/inicio.js`. Para IONOS, `.htaccess` fuerza https, añade las cabeceras de seguridad y no sirve
   las carpetas de trabajo (`_factusol`, `_fuente`, `_generador`, `supabase`) aunque se suban por error.
 - Pendiente: Site URL de Authentication con el dominio definitivo y el secreto ORIGENES de las funciones con ese dominio.
+
+## Lectura automática de DELSOL (09/12/2026)
+
+- pg_cron llama cada 5 minutos a `sincronizar-delsol` con la acción `automatico` (migración
+  `20261209100000_sincronizacion_automatica.sql`). La función decide qué toca, en hora de Madrid:
+  precios y stock una vez por hora de lunes a viernes de 7 a 20 h; clientes cada noche entre la 1 y las 5.
+  Si una lectura no cabe en una llamada, la siguiente sigue por donde se quedó. Tras un error espera media hora.
+- La llamada lleva la cabecera `x-cron-clave`: una clave aleatoria creada dentro de la base de datos y guardada en Vault
+  (`clave_cron_delsol`); no está en ningún archivo. Sin ella, la función solo atiende al CEO con su sesión.
+- Estado en la tabla `sincronizacion_auto` y en el Panel CEO (debajo de los botones de DELSOL). Los botones
+  «Actualizar ahora» y «Actualizar clientes» siguen funcionando para forzar una lectura.
+- Para cambiar horarios: `AUTO` en `functions/sincronizar-delsol/index.ts` y volver a desplegar la función.
+  Para pararla: `select cron.unschedule('delsol-automatico');` en el editor SQL.

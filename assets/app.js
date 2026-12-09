@@ -1650,6 +1650,7 @@
           " · " + u.leidos + " leídos" + (u.errores ? ", " + u.errores + " con error" : "") + "</p>" : "") +
         "<p>" + (e.clientes ? num(e.clientes) + " clientes de DELSOL para el buscador del pedido." : "Todavía no se han leído los clientes.") +
         (e.ultimaClientes ? ' <span class="plano-pie">Última vez: ' + esc(fecha(e.ultimaClientes.fin || e.ultimaClientes.inicio, true)) + ".</span>" : "") + "</p>" +
+        autoDelsolHTML(e.auto) +
         '<div class="form-acciones"><button class="boton boton--sec" type="button" data-cta-delsol="probar"' + (e.configurada ? "" : " disabled") + ">Probar la conexión</button>" +
         '<button class="boton" type="button" data-cta-delsol="sincronizar"' + (e.configurada && e.articulos ? "" : " disabled") + ">Actualizar ahora</button>" +
         '<button class="boton boton--sec" type="button" data-cta-delsol="clientes"' + (e.configurada ? "" : " disabled") + ">Actualizar clientes</button></div>" +
@@ -1658,6 +1659,17 @@
       if (t !== turno) return;
       caja.innerHTML = '<p class="nota">' + ICO.info + "<span>" + esc(msgError(e)) + "</span></p>";
     });
+  }
+  // lectura automática (pg_cron): cuándo toca y cómo fue la última
+  function autoDelsolHTML(l) {
+    if (!l || !l.length) return "";
+    var de = function (t) { return l.filter(function (x) { return x.tarea === t; })[0] || {}; };
+    var linea = function (x, txt) {
+      return "<li>" + txt + ": " + (x.siguiente ? "leyendo ahora." : x.terminada ? "última, " + esc(fecha(x.terminada, true)) + "." : "todavía no se ha hecho.") +
+        (x.error ? ' <span class="fuera">Último error: ' + esc(x.error) + "</span>" : "") + "</li>";
+    };
+    return '<p class="plano-pie">Se actualiza solo: precios y stock cada hora de lunes a viernes de 7 a 20 h, y clientes cada noche.</p>' +
+      '<ul class="plano-pie">' + linea(de("precios"), "Precios y stock") + linea(de("clientes"), "Clientes") + "</ul>";
   }
   function resultadoDelsol(html) { var r = document.getElementById("delsol-resultado"); if (r) r.innerHTML = html; }
   function botonesDelsol(activos) {

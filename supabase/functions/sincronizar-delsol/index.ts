@@ -8,7 +8,10 @@
 //   · estado: si están las credenciales, cuántos artículos hay y la última actualización;
 //   · probar: entra en DELSOL y lee un artículo, para ver que todo responde y qué columnas trae;
 //   · sincronizar: lee precio y stock de un tramo de artículos (desde, cuantos) y dice por dónde seguir;
-//   · clientes: lee los clientes de DELSOL (F_CLI, solo lectura) por orden de código y guarda lo justo para el pedido.
+//   · clientes: lee los clientes de DELSOL (F_CLI, solo lectura) por orden de código y guarda lo justo para el pedido;
+//   · automatico: la llama pg_cron cada 5 minutos con la cabecera x-cron-clave (migración 20261209100000). Precios y
+//     stock una vez por hora de lunes a viernes de 7 a 20 h, clientes cada noche de 1 a 5 h (hora de Madrid); lo que no
+//     cabe en una llamada sigue en la siguiente.
 // Responde { ok: true, datos } o { ok: false, codigo, detalle }.
 //
 // La API pública documentada (https://apidoc.sdelsol.com) solo tiene Autenticar y LeerRegistro, que devuelve un
@@ -40,7 +43,25 @@ function texto(v: unknown, max: number) { return String(v ?? "").replace(/\s+/g,
 const EN_PARALELO = 4;
 const HUECOS_MAX = 400;
 const MAX_CODIGO = 999999999; // leyendo clientes de uno en uno: tantos números seguidos sin cliente = se acabó la lista
-const TIEMPO_MAX = 110_000; // antes del límite de la función: lo que falte se pide en otra llamada
+const TIEMPO_MAX = 110_000;
+// lectura automática (hora de Madrid)
+export const AUTO = {
+  precios: { dias: [1, 2, 3, 4, 5], desde: 7, hasta: 20, cada: 55 * 60_000 },
+  clientes: { dias: [0, 1, 2, 3, 4, 5, 6], desde: 1, hasta: 5, cada: 20 * 3600_000 },
+  ocupada: 4 * 60_000,     // una llamada que lleva más de esto se da por muerta
+  reintento: 30 * 60_000,  // tras un error, se espera esto antes de volver a probar
+};
+export function horaMadrid(d: Date) {
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", weekday: "short", hour: "2-digit", hourCycle: "h23" }).formatToParts(d);
+  const dia = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.find((x) => x.type === "weekday")!.value);
+  return { dia, hora: Number(p.find((x) => x.type === "hour")!.value) };
+}
+// ¿toca empezar una lectura nueva de esta tarea?
+export function tocaEmpezar(tarea: "precios" | "clientes", terminada: string | null, ahora: Date) {
+  const a = AUTO[tarea], m = horaMadrid(ahora);
+  if (!a.dias.includes(m.dia) || m.hora < a.desde || m.hora >= a.hasta) return false;
+  return !terminada || ahora.getTime() - Date.parse(terminada) >= a.cada;
+} // antes del límite de la función: lo que falte se pide en otra llamada
 
 class Fallo extends Error {
   codigo: string;
@@ -226,6 +247,7 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
         conPareja: await contar((q) => q.neq("ref_catalogo", "")),
         leidos: await contar((q) => q.not("leido", "is", null)),
         ultima: (data && data[0]) || null,
+        auto: ((await admin.from("sincronizacion_auto").select("tarea, terminada, siguiente, error, fallo")).data || []),
       };
     },
     async probar(b) {
@@ -387,6 +409,49 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
     return { leidos, siguiente: fin ? null : ultimo, inicio, modo, huecos, enOrden };
   };
 
+  // lectura automática: sigue la que quedó a medias o empieza la que toque; una tarea por llamada
+  const SISTEMA: Fila = { email: "automático", rol: "ceo" };
+  ACCIONES.automatico = async function () {
+    if (!configurada(cfg)) return { hecho: "sin credenciales" };
+    const { data, error } = await admin.from("sincronizacion_auto").select("*");
+    if (error) throw error;
+    const filas = (data || []) as Fila[];
+    const ahora = new Date();
+    const de = (t: string) => filas.find((f) => f.tarea === t);
+    const enCurso = filas.find((f) => f.siguiente);
+    const tarea = enCurso ? String(enCurso.tarea)
+      : (["precios", "clientes"] as const).find((t) => de(t) && tocaEmpezar(t, (de(t)!.terminada as string) || null, ahora));
+    if (!tarea) return { hecho: "nada" };
+    const f = de(tarea)!;
+    if (f.fallo && ahora.getTime() - Date.parse(String(f.fallo)) < AUTO.reintento) return { hecho: "esperando tras un error" };
+    // se reserva la tarea: si otra llamada la tiene (y no está muerta), esta no hace nada
+    const libre = new Date(ahora.getTime() - AUTO.ocupada).toISOString();
+    const r = await admin.from("sincronizacion_auto").update({ ocupada: ahora.toISOString() }).eq("tarea", tarea)
+      .or("ocupada.is.null,ocupada.lt." + libre).select("tarea");
+    if (r.error) throw r.error;
+    if (!r.data || !r.data.length) return { hecho: "ocupada" };
+    const seguir = (f.siguiente || null) as Datos | null;
+    try {
+      let siguiente: Datos | null;
+      if (tarea === "precios") {
+        const x = await ACCIONES.sincronizar({ desde: seguir ? seguir.desde : 0, cuantos: 500 }, SISTEMA) as { siguiente: number | null };
+        siguiente = x.siguiente === null ? null : { desde: x.siguiente };
+      } else {
+        const x = await ACCIONES.clientes(seguir ? { ...seguir } : {}, SISTEMA) as Datos;
+        siguiente = x.siguiente === null ? null : { desde: x.siguiente, inicio: x.inicio, modo: x.modo, huecos: x.huecos, enOrden: x.enOrden };
+      }
+      const cambios: Fila = { siguiente: siguiente as unknown as string, ocupada: null, fallo: null, error: "" };
+      if (!seguir) cambios.empezada = ahora.toISOString();
+      if (!siguiente) cambios.terminada = new Date().toISOString();
+      await admin.from("sincronizacion_auto").update(cambios).eq("tarea", tarea);
+      return { hecho: tarea, sigue: !!siguiente };
+    } catch (e) {
+      const txt = e instanceof Fallo ? (e.codigo + " " + e.detalle).trim() : String((e as Error).message || e);
+      await admin.from("sincronizacion_auto").update({ ocupada: null, fallo: new Date().toISOString(), error: txt.slice(0, 300) }).eq("tarea", tarea);
+      throw e;
+    }
+  };
+
   return async function (req: Request): Promise<Response> {
     const origen = req.headers.get("origin") || "";
     const cabeceras: Record<string, string> = {
@@ -400,6 +465,13 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cabeceras });
     try {
       if (req.method !== "POST") throw new Fallo("datos", 405);
+      // llamada de pg_cron: solo la acción automática, con la clave guardada en Vault
+      const claveCron = req.headers.get("x-cron-clave");
+      if (claveCron !== null) {
+        const { data: valida, error: e2 } = await admin.rpc("clave_cron_valida", { p_clave: claveCron });
+        if (e2 || valida !== true) throw new Fallo("permiso", 401);
+        return responder({ ok: true, datos: await ACCIONES.automatico({}, SISTEMA) });
+      }
       const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
       const { data: u, error } = token ? await admin.auth.getUser(token) : { data: null, error: true };
       if (error || !u?.user) throw new Fallo("permiso", 401);
@@ -407,7 +479,7 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
       if (!ceo || ceo.rol !== "ceo" || ceo.estado !== "activa") throw new Fallo("permiso", 403);
       let b: Datos;
       try { b = await req.json(); } catch { throw new Fallo("datos"); }
-      const accion = ACCIONES[String(b.accion)];
+      const accion = b.accion === "automatico" ? null : ACCIONES[String(b.accion)];
       if (!accion) throw new Fallo("datos");
       return responder({ ok: true, datos: await accion(b, ceo) });
     } catch (e) {
