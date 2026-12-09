@@ -400,7 +400,17 @@
 
   // precios y stock de DELSOL: solo con el servidor de cuentas
   API.delsol = function () { return fallo("no-disponible"); };
-  API.precios = function () { return Promise.resolve([]); };
+  // en el modo de prueba, unos artículos inventados enlazados con códigos reales del catálogo, para ver cómo queda
+  API.precios = function () {
+    var hoy = new Date().toISOString();
+    return Promise.resolve([
+      { ref: "0101Z25-", codigo: "55/101E25", descripcion: "CERRADURA 101 D85 ENTRADA 25 (PRUEBA)", precio: 10.37, stock: 55, leido: hoy },
+      { ref: "1150307043-", codigo: "55/H103070N", descripcion: "CILINDRO ICSA HS10 3070 NIQUEL (PRUEBA)", precio: 33.01, stock: 0, leido: hoy },
+      { ref: "0149303013-", codigo: "55/14930L", descripcion: "CILINDRO 149 30-30 LATON (PRUEBA)", precio: 12.5, stock: 8, leido: hoy },
+      { ref: "0149303013-", codigo: "55/14930LB", descripcion: "CILINDRO 149 30-30 LATON BLISTER (PRUEBA)", precio: 13.9, stock: -2, leido: hoy },
+      { ref: "", codigo: "55/GMKHS6", descripcion: "RECARGO POR SISTEMA GRAN MASTER (PRUEBA)", precio: 7.81, stock: -308, leido: hoy }
+    ]);
+  };
   // atajo del modo de prueba: abre la sesión de la cuenta inventada de ese rol sin escribir la contraseña
   API.entrarDemo = function (rol) {
     return leer().then(function () {

@@ -80,6 +80,38 @@
       .reduce(function (s, p) { return s + p.nCodigos; }, 0);
   });
 
+  // ------------------------------------------------------------------ artículos de FactuSOL (DELSOL)
+  // Cada código del catálogo se enseña con su artículo 55/ de FactuSOL tal cual: código, descripción, precio de la
+  // tarifa 2 y stock. Llegan de Supabase (precios_catalogo) con la sesión abierta; se leen de DELSOL cada hora.
+  var FS = { cargado: false, por: {}, todos: [], leido: "" };
+  function euro(n) { return n == null ? "—" : n.toLocaleString("es-ES", { style: "currency", currency: "EUR" }); }
+  function unidades(n) { return n == null ? "—" : n.toLocaleString("es-ES", { maximumFractionDigits: 3 }); }
+  function fsDe(cod) { return FS.por[normCod(cod)] || []; }
+  // el código que se usa en FactuSOL: el 55/ si el código del catálogo tiene uno solo
+  function codigoFS(cod) { var l = fsDe(cod); return l.length === 1 ? l[0].codigo : cod; }
+  function fsHTML(cod) {
+    if (!FS.cargado) return "";
+    var l = fsDe(cod);
+    if (!l.length) return '<span class="fs fs--sin">Sin artículo en FactuSOL</span>';
+    return l.map(function (a) {
+      return '<span class="fs"><span class="fs__cod mono">' + esc(a.codigo) + '</span> <span class="fs__desc">' + esc(a.descripcion) + "</span>" +
+        '<span class="fs__datos">' + euro(a.precio) + ' · <span class="fs__stock' + (a.stock != null && a.stock <= 0 ? " fs__stock--no" : "") + '">Stock ' + unidades(a.stock) + "</span></span></span>";
+    }).join("");
+  }
+  function ponerFS(l) {
+    FS = { cargado: true, por: {}, todos: l || [], leido: "" };
+    FS.todos.forEach(function (a) {
+      if (a.leido && a.leido > FS.leido) FS.leido = a.leido;
+      if (!a.ref) return;
+      var k = normCod(a.ref);
+      (FS.por[k] = FS.por[k] || []).push(a);
+    });
+  }
+  function fichaDeRef(ref) {
+    var n = normCod(ref);
+    return IDX.find(function (x) { return x.n === n; });
+  }
+
   // ------------------------------------------------------------------ compatibilidades
   var CMP = D.compat || { marcas: [], filas: [], logos: {}, marcas_vacias: [] };
   function logoMarca(m, cls) {
@@ -320,7 +352,7 @@
     listaPie.hidden = false;
     listaCuerpo.innerHTML = '<h3 class="lista__sub">Referencias</h3>' + lista.map(function (x, n) {
       return '<div class="item">' +
-        '<div><a class="item__cod" href="#/p/' + esc(x.pid) + "/" + esc(x.vid) + "?ref=" + encodeURIComponent(x.cod) + '" data-cerrar>' + esc(x.cod) + "</a></div>" +
+        '<div><a class="item__cod" href="#/p/' + esc(x.pid) + "/" + esc(x.vid) + "?ref=" + encodeURIComponent(x.cod) + '" data-cerrar>' + esc(x.cod) + "</a>" + fsHTML(x.cod) + "</div>" +
         '<div class="item__cant">' +
         '<button class="icono-boton" type="button" data-cant="' + n + '" data-d="-1" aria-label="Quitar una unidad de ' + esc(x.cod) + '">' + ICO.menos + "</button>" +
         '<label class="oculto" for="cant-' + n + '">Cantidad de ' + esc(x.cod) + "</label>" +
@@ -457,10 +489,10 @@
   var navFam = document.getElementById("nav-familias");
   navFam.innerHTML = '<a href="#/">Todo</a>' + D.familias.map(function (f) {
     return '<a href="#/f/' + f.id + '">' + esc(CORTOS[f.id] || f.nombre) + "</a>";
-  }).join("") + '<a class="familias__compat" href="#/compatibilidades">Compatibilidades</a>';
+  }).join("") + '<a class="familias__compat" href="#/compatibilidades">Compatibilidades</a><a class="familias__compat" href="#/stock">Stock ICSA</a>';
   function marcarNav(famId) {
     Array.prototype.forEach.call(navFam.querySelectorAll("a"), function (a) {
-      var activo = famId === "compat" ? a.getAttribute("href") === "#/compatibilidades"
+      var activo = famId === "compat" ? a.getAttribute("href") === "#/compatibilidades" : famId === "stock" ? a.getAttribute("href") === "#/stock"
         : famId ? a.getAttribute("href") === "#/f/" + famId : a.getAttribute("href") === "#/";
       if (activo) { a.setAttribute("aria-current", "page"); a.scrollIntoView({ block: "nearest", inline: "nearest" }); }
       else a.removeAttribute("aria-current");
@@ -650,7 +682,7 @@
             '<button class="icono-boton" type="button" data-copiar="' + esc(val) + '" aria-label="Copiar código ' + esc(val) + '">' + ICO.copiar + "</button>" +
             '<button class="icono-boton icono-boton--mas" type="button" data-anadir="' + est.p.id + "|" + v.id + "|" + i + "|" + k + '" aria-label="Añadir ' + esc(val) + ' al pedido">' + ICO.mas + "</button>" +
             (rev && k === ci[ci.length - 1] ? '<span class="revisar" title="' + esc(rev) + '" tabindex="0" aria-label="' + esc(rev) + '">' + ICO.aviso + "Revisar</span>" : "") +
-            "</span></td>";
+            "</span>" + fsHTML(val) + "</td>";
         }
         var cls = NUMERICAS[c] ? ' class="num"' : COLS_ANCHAS[c] ? ' class="ancho"' : "";
         return "<td" + cls + ">" + esc(val) + "</td>";
@@ -990,7 +1022,7 @@
       '<p class="plano-pie" aria-live="polite">' + (refs.length === 1 ? "1 código" : num(refs.length) + " códigos") + (refs.length > lim ? ". Se muestran los " + lim + " más relevantes" : "") + ".</p>" +
       '<div class="tabla-caja"><table class="tabla"><thead><tr><th scope="col">Código</th><th scope="col">Modelo</th><th scope="col">Versión</th><th scope="col">Detalle</th></tr></thead><tbody>' +
       refs.slice(0, lim).map(function (e) {
-        return '<tr><td><span class="celda-codigo"><a class="mono" href="' + hrefRef(e) + '">' + resaltar(e.cod, estB.r.toks) + "</a>" + botonesRef(e, true) + "</span></td>" +
+        return '<tr><td><span class="celda-codigo"><a class="mono" href="' + hrefRef(e) + '">' + resaltar(e.cod, estB.r.toks) + "</a>" + botonesRef(e, true) + "</span>" + fsHTML(e.cod) + "</td>" +
           "<td>" + esc(tituloProducto(e.p)) + "</td><td>" + esc(e.v.nombre) + '</td><td class="ancho">' + esc(resumenFila(e.v, e.v.filas[e.i], e.k)) + "</td></tr>";
       }).join("") + "</tbody></table></div>";
   }
@@ -1137,6 +1169,61 @@
     if (foco) foco.focus();
   });
 
+  // ---- Stock ICSA: todos los artículos 55/ de FactuSOL con su descripción, precio (tarifa 2) y stock, tal cual
+  var estS = null;
+  function filasStock() {
+    var t = plano(estS.q.trim());
+    var l = FS.todos.filter(function (a) {
+      if (estS.solo && !(a.stock > 0)) return false;
+      return !t || plano(a.codigo + " " + a.descripcion + " " + (a.ref || "")).indexOf(t) >= 0;
+    });
+    return l;
+  }
+  function tablaStockHTML() {
+    var l = filasStock();
+    return '<p class="plano-pie" role="status">' + (l.length === 1 ? "1 artículo" : num(l.length) + " artículos") + "</p>" +
+      (l.length ? '<div class="tabla-caja"><table class="tabla tabla--stock"><thead><tr><th scope="col">Código FactuSOL</th><th scope="col">Descripción</th>' +
+        '<th scope="col" class="num">Precio</th><th scope="col" class="num">Stock</th><th scope="col">En el catálogo</th></tr></thead><tbody>' +
+        l.map(function (a) {
+          var e = a.ref && fichaDeRef(a.ref);
+          return '<tr><td><span class="celda-codigo"><span class="mono">' + esc(a.codigo) + "</span>" +
+            '<button class="icono-boton" type="button" data-copiar="' + esc(a.codigo) + '" aria-label="Copiar código ' + esc(a.codigo) + '">' + ICO.copiar + "</button></span></td>" +
+            '<td class="ancho">' + esc(a.descripcion) + '</td><td class="num">' + euro(a.precio) + "</td>" +
+            '<td class="num"><b class="' + (a.stock != null && a.stock <= 0 ? "fs__stock--no" : "") + '">' + unidades(a.stock) + "</b></td>" +
+            "<td>" + (e ? '<a class="mono" href="' + hrefRef(e) + '">' + esc(e.cod) + "</a>" : '<span class="fs--sin">Sin enlazar</span>') + "</td></tr>";
+        }).join("") + "</tbody></table></div>" : '<p class="sin-resultados">Ningún artículo con ese filtro.</p>');
+  }
+  function vistaStock(q0) {
+    marcarNav("stock");
+    document.title = "Stock ICSA · Catálogo General ICSA España";
+    estS = { q: q0 || "", solo: false };
+    if (!FS.cargado) {
+      app.innerHTML = '<div class="envoltura pagina"><h1>Stock ICSA</h1><p class="cargando" role="status">' +
+        (CU.disponible ? "Cargando el stock de FactuSOL…" : "El stock solo se ve con el servidor de cuentas conectado.") + "</p></div>";
+      return;
+    }
+    app.innerHTML = '<div class="envoltura pagina stock"><h1>Stock ICSA</h1>' +
+      '<p class="pagina__sub">Todos los artículos ICSA (55/) tal cual están en FactuSOL: código, descripción, precio de la tarifa 2 y stock.' +
+      (FS.leido ? " Actualizado: " + esc(fecha(FS.leido, true)) + "." : "") + "</p>" +
+      '<div class="filtros"><div class="campo campo--texto"><label for="stock-q">Buscar</label><input id="stock-q" type="search" autocomplete="off" placeholder="Código o descripción" value="' + esc(estS.q) + '"></div>' +
+      '<label class="stock__solo"><input type="checkbox" id="stock-solo"> Solo con stock</label></div>' +
+      '<div id="stock-tabla">' + tablaStockHTML() + "</div></div>";
+  }
+  var tStock;
+  app.addEventListener("input", function (ev) {
+    if (!estS) return;
+    if (ev.target.id === "stock-q") {
+      clearTimeout(tStock);
+      var v = ev.target.value;
+      tStock = setTimeout(function () { estS.q = v; document.getElementById("stock-tabla").innerHTML = tablaStockHTML(); }, 120);
+    }
+  });
+  app.addEventListener("change", function (ev) {
+    if (!estS || ev.target.id !== "stock-solo") return;
+    estS.solo = ev.target.checked;
+    document.getElementById("stock-tabla").innerHTML = tablaStockHTML();
+  });
+
   // ---- página del pedido (la abre Sebalcab desde el enlace del correo; solo lectura)
   function vistaPedido(token, ctrl) {
     marcarNav("__ninguna");
@@ -1157,7 +1244,7 @@
       if (!e) return '<tr><td></td><td class="mono">' + esc(cod) + '</td><td colspan="2"><span class="fuera">No está en el catálogo actual</span></td><td class="num"><b>' + cant + "</b></td></tr>";
       return '<tr><td><img class="pedido__foto" src="' + esc((e.v.foto || e.p.foto).mini) + '" alt=""></td>' +
         '<td><span class="celda-codigo"><a class="mono" href="' + hrefRef(e) + '">' + esc(cod) + "</a>" +
-        '<button class="icono-boton no-imprimir" type="button" data-copiar="' + esc(cod) + '" aria-label="Copiar código ' + esc(cod) + '">' + ICO.copiar + "</button></span></td>" +
+        '<button class="icono-boton no-imprimir" type="button" data-copiar="' + esc(cod) + '" aria-label="Copiar código ' + esc(cod) + '">' + ICO.copiar + "</button></span>" + fsHTML(cod) + "</td>" +
         "<td>" + esc(tituloProducto(e.p)) + "<br><small>" + esc(e.p.nombre) + "</small></td>" +
         '<td class="ancho">' + esc(e.v.nombre + (resumenFila(e.v, e.v.filas[e.i], e.k) ? " · " + resumenFila(e.v, e.v.filas[e.i], e.k) : "")) + "</td>" +
         '<td class="num"><b>' + cant + "</b></td></tr>";
@@ -1182,7 +1269,7 @@
     if (!estP) return;
     if (ev.target.closest("[data-imprimir]")) { window.print(); return; }
     if (ev.target.closest("[data-copiar-pedido]")) {
-      copiar(estP.i.map(function (it) { return it[0] + "\t" + it[1]; }).join("\n"), "Códigos y cantidades copiados (pegables en Excel o Factusol)");
+      copiar(estP.i.map(function (it) { return codigoFS(it[0]) + "\t" + it[1]; }).join("\n"), "Códigos de FactuSOL y cantidades copiados (pegables en Excel o FactuSOL)");
     }
   });
 
@@ -1380,8 +1467,24 @@
     botonCuenta.setAttribute("aria-label", yoCta ? texto + ", " + yoCta.nombre : "Entrar");
     botonCuenta.classList.toggle("boton-cuenta--dentro", !!yoCta);
   }
+  // artículos de FactuSOL: se piden al abrir sesión y se repinta lo que esté a la vista
+  var fsDeCuenta = null;
+  function cargarFS() {
+    var id = yoCta && yoCta.id;
+    if (!id || yoCta.claveProvisional || fsDeCuenta === id) return;
+    fsDeCuenta = id;
+    CU.precios().then(function (l) {
+      if (!yoCta || yoCta.id !== id) return;
+      ponerFS(l);
+      if (est) repintarReferencias();
+      else if (estB || estS || estP) enrutar();
+      if (lista.length) pintarLista();
+    }, function () { fsDeCuenta = null; });
+  }
   function ponerSesion(c) {
     yoCta = c;
+    if (!c) { fsDeCuenta = null; FS = { cargado: false, por: {}, todos: [], leido: "" }; }
+    else cargarFS();
     // con la contraseña provisional, el catálogo sigue oculto hasta que ponga una suya
     document.documentElement.classList.toggle("con-sesion", !!c && !c.claveProvisional);
     pintarBotonCuenta();
@@ -2243,6 +2346,7 @@
     else if (seg[0] === "p" && seg[1]) { marcarNav("__ninguna"); paginaAviso("Este producto ya no está en el catálogo", "Puede que Sebalcab lo haya quitado. Búscalo por su código o mira en su familia.", '<a class="boton" href="#/">Ir al catálogo</a>'); }
     else if (seg[0] === "compatibilidades") vistaCompat(params.get("q"), params.get("m"));
     else if (seg[0] === "pedido") vistaPedido(seg[1], seg[2]);
+    else if (seg[0] === "stock") vistaStock(params.get("q"));
     else if (seg[0] === "buscar" && seg[1]) vistaBusqueda(seg.slice(1).join("/"));
     else { est = null; portada = true; vistaInicio(); }
     // la portada ya dice «Venta exclusivamente a profesionales» bajo el título: sin franja arriba
@@ -2251,6 +2355,7 @@
     if (seg[0] !== "buscar") estB = null;
     if (seg[0] !== "compatibilidades") estC = null;
     if (seg[0] !== "pedido") estP = null;
+    if (seg[0] !== "stock") estS = null;
     if (!mantener) window.scrollTo(0, 0);
     app.focus({ preventScroll: true });
   }

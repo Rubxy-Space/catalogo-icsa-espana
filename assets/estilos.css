@@ -124,6 +124,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .familias a[aria-current="page"] { color: #fff; border-bottom-color: #fff; font-weight: 600; }
 .familias a:first-child { padding-left: 0; }
 .familias a.familias__compat { margin-left: auto; color: #fff; font-weight: 600; }
+.familias a.familias__compat + a.familias__compat { margin-left: 0; }
 .familias a:focus-visible { outline-color: #fff; outline-offset: -4px; }
 
 /* ---------------------------------------------------------------- portada */
@@ -660,4 +661,23 @@ textarea.mono { font-family: var(--mono); font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
+/* artículo de FactuSOL bajo cada código del catálogo */
+.fs { display: block; font-size: 12px; line-height: 1.35; color: var(--tinta-2); margin-top: 3px; max-width: 34ch; }
+.fs + .fs { margin-top: 6px; }
+.fs__cod { font-size: 12px; font-weight: 600; color: var(--azul-osc); }
+.fs__datos { display: block; color: var(--tinta-3); }
+.fs__stock { font-weight: 600; color: var(--tinta-2); }
+.fs__stock--no { color: var(--aviso); }
+.fs--sin { color: var(--tinta-3); font-style: italic; }
+.stock__solo { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; align-self: flex-end; padding-bottom: 8px; }
+.tabla--stock td.num, .tabla--stock th.num { white-space: nowrap; }
+@media (max-width: 640px) {
+  /* en el móvil caben código, descripción, precio y stock sin desplazar la tabla */
+  .tabla--stock th:nth-child(5), .tabla--stock td:nth-child(5) { display: none; }
+  .tabla--stock td, .tabla--stock th { padding: 7px 6px; font-size: 12.5px; }
+  .tabla--stock td.ancho { min-width: 0; }
+  .tabla--stock .celda-codigo .mono { min-width: 0; font-size: 12px; }
+  .tabla--stock .icono-boton { display: none; }
 }

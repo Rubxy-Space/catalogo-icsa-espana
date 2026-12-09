@@ -176,3 +176,15 @@ esté en DELSOL. La tabla avisa de los artículos del pedido que no están enlaz
   «Actualizar ahora» y «Actualizar clientes» siguen funcionando para forzar una lectura.
 - Para cambiar horarios: `AUTO` en `functions/sincronizar-delsol/index.ts` y volver a desplegar la función.
   Para pararla: `select cron.unschedule('delsol-automatico');` en el editor SQL.
+
+## Artículos tal cual en FactuSOL (09/12/2026)
+
+- Cada código del catálogo enseña debajo su artículo 55/ de FactuSOL: código, descripción tal cual, precio de la
+  **tarifa 2** (secreto `DELSOL_TARIFA=2`) y stock exacto (también negativo, si así está en FactuSOL). Si un código
+  del catálogo no está enlazado con ningún 55/, sale «Sin artículo en FactuSOL».
+- La lectura automática trae también la descripción de la ficha (F_ART, DESART), así que un cambio de nombre en
+  FactuSOL llega al B2B en la siguiente lectura.
+- Apartado «Stock ICSA» (`#/stock`): los 401 artículos 55/ con código, descripción, precio y stock, buscador y
+  «Solo con stock». Lo ven todas las cuentas activas. Para quitárselo a los clientes, filtrar por rol en
+  `precios_catalogo()` (migración `20261209120000_articulos_factusol.sql`).
+- «Copiar códigos y cantidades» en la página del pedido copia el código 55/ cuando la referencia tiene uno solo.

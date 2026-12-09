@@ -205,7 +205,10 @@ export function crearLector(cfg: ConfigDelsol, pedir: typeof fetch = fetch) {
     if (!/^\d{1,3}$/.test(cfg.tarifa) || (cfg.almacen && !/^[A-Za-z0-9]{1,5}$/.test(cfg.almacen))) throw new Fallo("delsol-config");
     const t = await buscar(T.tarifa.tabla, T.tarifa.codigo, codigo, T.tarifa.tarifa + " = " + cfg.tarifa);
     const s = await buscar(T.stock.tabla, T.stock.codigo, codigo, cfg.almacen ? T.stock.almacen + " = '" + cfg.almacen + "'" : "");
+    // la descripción tal cual está en la ficha del artículo de FactuSOL
+    const a = await buscar(T.articulo.tabla, T.articulo.codigo, codigo);
     return {
+      descripcion: a ? texto(a[T.articulo.descripcion], 120) : "",
       precio: t ? numero(t[T.tarifa.precio]) : null,
       stock: s ? numero(s[T.stock.disponible] ?? s[T.stock.actual]) : null,
       filas: { tarifa: t, stock: s },
@@ -307,6 +310,7 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
           try {
             const ps = await lector.precioYStock(codigo);
             cambios = { precio: ps.precio, stock: ps.stock, leido: new Date().toISOString(), error: ps.precio === null && ps.stock === null ? "sin precio ni stock en DELSOL" : "" };
+            if (ps.descripcion) cambios.descripcion = ps.descripcion;
             leidos++;
           } catch (e) {
             if (e instanceof Fallo && e.codigo === "delsol-login") throw e;
