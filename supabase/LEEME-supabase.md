@@ -188,3 +188,15 @@ esté en DELSOL. La tabla avisa de los artículos del pedido que no están enlaz
   «Solo con stock». Lo ven todas las cuentas activas. Para quitárselo a los clientes, filtrar por rol en
   `precios_catalogo()` (migración `20261209120000_articulos_factusol.sql`).
 - «Copiar códigos y cantidades» en la página del pedido copia el código 55/ cuando la referencia tiene uno solo.
+
+## Protección si DELSOL contesta vacío (10/12/2026)
+
+- El 10/12 por la mañana DELSOL empezó a contestar «OK» sin datos a todo (artículos, tarifas, stock y clientes), con
+  las credenciales aceptadas. La lectura de ese momento dejó precio y stock vacíos; se restauraron los del 09/12 17:11.
+- Desde entonces: si DELSOL no devuelve precio ni stock de un artículo, se conserva el último bueno; si no devuelve
+  nada de ninguno, la lectura se para (`delsol-vacio`) y se reintenta a la media hora. Los clientes solo se borran si
+  la lectura completa ha traído al menos el 90 % de los que había.
+- Diagnóstico desde el Mac: secreto `CLAVE_DIAGNOSTICO` (en Supabase; la copia local está fuera del repo). Con
+  `Authorization: Bearer <clave>` la función solo atiende `probar` y `estado`; `probar` devuelve las respuestas tal
+  cual de DELSOL para un artículo y admite `ejercicio` para mirar otro año. Columnas `tarifa_leida` y `precio_t1`
+  (esta solo con el secreto `DELSOL_COMPARAR=1`) para comprobar la tarifa.

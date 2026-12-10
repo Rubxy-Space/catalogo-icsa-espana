@@ -79,6 +79,7 @@ export interface ConfigDelsol {
   ejercicio: string;
   tarifa: string;
   almacen: string;
+  comparar: boolean; // DELSOL_COMPARAR=1: lee también la tarifa 1 para comparar (solo para revisar, es más lento)
 }
 
 export function configDesdeEntorno(env: (k: string) => string | undefined): ConfigDelsol {
@@ -91,6 +92,7 @@ export function configDesdeEntorno(env: (k: string) => string | undefined): Conf
     ejercicio: env("DELSOL_EJERCICIO") || String(new Date().getFullYear()),
     tarifa: env("DELSOL_TARIFA") || "1",
     almacen: env("DELSOL_ALMACEN") || "",
+    comparar: env("DELSOL_COMPARAR") === "1",
   };
 }
 export function configurada(c: ConfigDelsol) {
@@ -207,8 +209,12 @@ export function crearLector(cfg: ConfigDelsol, pedir: typeof fetch = fetch) {
     const s = await buscar(T.stock.tabla, T.stock.codigo, codigo, cfg.almacen ? T.stock.almacen + " = '" + cfg.almacen + "'" : "");
     // la descripción tal cual está en la ficha del artículo de FactuSOL
     const a = await buscar(T.articulo.tabla, T.articulo.codigo, codigo);
+    const t1 = cfg.comparar && cfg.tarifa !== "1" ? await buscar(T.tarifa.tabla, T.tarifa.codigo, codigo, T.tarifa.tarifa + " = 1") : null;
     return {
       descripcion: a ? texto(a[T.articulo.descripcion], 120) : "",
+      // la tarifa que trae de verdad la fila leída (por si DELSOL no respetara el filtro) y, al comparar, la tarifa 1
+      tarifaLeida: t ? String(t[T.tarifa.tarifa] ?? "") : "",
+      precioT1: t1 ? numero(t1[T.tarifa.precio]) : null,
       precio: t ? numero(t[T.tarifa.precio]) : null,
       stock: s ? numero(s[T.stock.disponible] ?? s[T.stock.actual]) : null,
       filas: { tarifa: t, stock: s },
@@ -218,7 +224,7 @@ export function crearLector(cfg: ConfigDelsol, pedir: typeof fetch = fetch) {
 }
 
 // deno-lint-ignore no-explicit-any
-export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[], pedir: typeof fetch = fetch) {
+export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[], pedir: typeof fetch = fetch, claveSecreta = "") {
   async function codigos(desde: number, cuantos: number): Promise<string[]> {
     const { data, error } = await admin.from("articulos_delsol").select("codigo").order("codigo").range(desde, desde + cuantos - 1);
     if (error) throw error;
@@ -258,7 +264,8 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
       const codigo = typeof b.codigo === "string" && b.codigo ? b.codigo : (await codigos(0, 1))[0];
       if (!codigo) throw new Fallo("delsol-sin-articulos", 409);
       if (!RE_ICSA.test(codigo)) throw new Fallo("datos");
-      const lector = crearLector(cfg, pedir);
+      // para revisar: se puede probar otro ejercicio sin cambiar la configuración
+      const lector = crearLector(/^\d{4}$/.test(String(b.ejercicio ?? "")) ? { ...cfg, ejercicio: String(b.ejercicio) } : cfg, pedir);
       await lector.api.autenticar();
       const art = await lector.buscar(T.articulo.tabla, T.articulo.codigo, codigo);
       const ps = await lector.precioYStock(codigo);
@@ -276,8 +283,16 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
         try { const x = await lector.api.leer(C.tabla, C.agente + " = " + a); porAgente[a] = x && x[C.codigo] != null ? "sí, por ejemplo el cliente nº " + x[C.codigo] : "ninguno"; }
         catch (e) { porAgente[a] = "no se ha podido mirar: " + (e instanceof Fallo ? e.detalle : (e as Error).message).slice(0, 100); }
       }
+      // respuestas de DELSOL para este artículo con distintos filtros (para ver por qué no llega precio o stock)
+      const crudo: Record<string, unknown> = {};
+      const fsT = filtros(T.tarifa.codigo, codigo), fsS = filtros(T.stock.codigo, codigo), fsA = filtros(T.articulo.codigo, codigo);
+      for (const [n, tabla, f] of [["tarifa", T.tarifa.tabla, fsT[0]], ["tarifa LIKE", T.tarifa.tabla, fsT[1]], ["tarifa 1", T.tarifa.tabla, fsT[0] + " AND " + T.tarifa.tarifa + " = 1"],
+        ["tarifa 2", T.tarifa.tabla, fsT[0] + " AND " + T.tarifa.tarifa + " = 2"], ["stock", T.stock.tabla, fsS[0]], ["stock LIKE", T.stock.tabla, fsS[1]], ["artículo", T.articulo.tabla, fsA[0]]] as const) {
+        try { crudo[n] = await lector.api.leer(tabla, f); } catch (e) { crudo[n] = "error: " + (e instanceof Fallo ? e.codigo + " " + e.detalle : (e as Error).message); }
+      }
       // solo nombres de columnas y lo justo de ese artículo 55/: nada de clientes ni de otras marcas
       return {
+        crudo, tarifa: cfg.tarifa, ejercicio: cfg.ejercicio, almacen: cfg.almacen,
         clientes: { formas, porAgente },
         codigo,
         encontrado: !!art,
@@ -301,7 +316,7 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
       const inicio = Date.now();
       const lector = crearLector(cfg, pedir);
       await lector.api.autenticar(); // si las credenciales fallan, se para aquí sin tocar nada
-      let i = 0, leidos = 0, errores = 0, cortado = false;
+      let i = 0, leidos = 0, errores = 0, vacios = 0, cortado = false;
       async function trabajador() {
         while (i < lista.length) {
           if (Date.now() - inicio > TIEMPO_MAX) { cortado = true; return; }
@@ -309,8 +324,16 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
           let cambios: Fila;
           try {
             const ps = await lector.precioYStock(codigo);
-            cambios = { precio: ps.precio, stock: ps.stock, leido: new Date().toISOString(), error: ps.precio === null && ps.stock === null ? "sin precio ni stock en DELSOL" : "" };
-            if (ps.descripcion) cambios.descripcion = ps.descripcion;
+            if (ps.precio === null && ps.stock === null) {
+              // DELSOL no ha devuelto nada: se conserva el último precio y stock buenos, solo se apunta el aviso
+              cambios = { error: "DELSOL no ha devuelto precio ni stock; se mantiene el último leído" };
+              vacios++;
+            } else {
+              cambios = { precio: ps.precio, stock: ps.stock, leido: new Date().toISOString(), error: "" };
+              if (ps.descripcion) cambios.descripcion = ps.descripcion;
+              cambios.tarifa_leida = ps.tarifaLeida.slice(0, 10);
+              if (cfg.comparar) cambios.precio_t1 = ps.precioT1;
+            }
             leidos++;
           } catch (e) {
             if (e instanceof Fallo && e.codigo === "delsol-login") throw e;
@@ -324,6 +347,12 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
       // cada trabajador termina el artículo que tiene antes de parar, así que los «i» primeros están hechos
       await Promise.all(Array.from({ length: EN_PARALELO }, trabajador));
       const siguiente = desde + i;
+      // si DELSOL no devuelve nada de ningún artículo, algo pasa allí: se para y se reintenta más tarde
+      if (i >= 10 && vacios === i) {
+        await admin.from("sincronizaciones").insert({ fin: new Date().toISOString(), por: String(ceo.email), leidos: 0, errores: i,
+          mensaje: "artículos: DELSOL no devuelve datos (no se ha cambiado nada)" });
+        throw new Fallo("delsol-vacio", 502, "DELSOL contesta sin datos a todos los artículos");
+      }
       const quedan = (cortado && i < lista.length) || lista.length === cuantos;
       await admin.from("sincronizaciones").insert({
         fin: new Date().toISOString(), por: String(ceo.email), leidos, errores,
@@ -402,7 +431,16 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
     }
     await guardar();
     if (fin) {
-      // los que ya no están en DELSOL se quitan (solo al terminar una lectura completa)
+      // los que ya no están en DELSOL se quitan, solo al terminar una lectura completa y si esta ha traído al menos el 90 %
+      // de los que había (si DELSOL contesta vacío o a medias, no se borra nada)
+      const tot = await admin.from("clientes_delsol").select("codigo", { count: "exact", head: true });
+      const nuevos = await admin.from("clientes_delsol").select("codigo", { count: "exact", head: true }).gte("leido", inicio);
+      if (tot.error || nuevos.error) throw tot.error || nuevos.error;
+      if ((nuevos.count || 0) < 0.9 * (tot.count || 0)) {
+        await admin.from("sincronizaciones").insert({ fin: new Date().toISOString(), por: String(ceo.email), leidos, errores: 0,
+          mensaje: "clientes: DELSOL solo ha devuelto " + (nuevos.count || 0) + " de " + (tot.count || 0) + " (no se ha borrado ninguno)" });
+        throw new Fallo("delsol-vacio", 502, "DELSOL ha devuelto muy pocos clientes");
+      }
       const { error } = await admin.from("clientes_delsol").delete().lt("leido", inicio);
       if (error) throw error;
     }
@@ -477,11 +515,16 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
         return responder({ ok: true, datos: await ACCIONES.automatico({}, SISTEMA) });
       }
       const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+      let b: Datos;
+      if (claveSecreta && token === claveSecreta) {
+        try { b = await req.json(); } catch { throw new Fallo("datos"); }
+        if (b.accion !== "probar" && b.accion !== "estado") throw new Fallo("permiso", 403);
+        return responder({ ok: true, datos: await ACCIONES[String(b.accion)](b, SISTEMA) });
+      }
       const { data: u, error } = token ? await admin.auth.getUser(token) : { data: null, error: true };
       if (error || !u?.user) throw new Fallo("permiso", 401);
       const { data: ceo } = await admin.from("cuentas").select("*").eq("id", u.user.id).maybeSingle();
       if (!ceo || ceo.rol !== "ceo" || ceo.estado !== "activa") throw new Fallo("permiso", 403);
-      let b: Datos;
       try { b = await req.json(); } catch { throw new Fallo("datos"); }
       const accion = b.accion === "automatico" ? null : ACCIONES[String(b.accion)];
       if (!accion) throw new Fallo("datos");
@@ -498,5 +541,5 @@ if (typeof Deno !== "undefined" && Deno.env.get("SUPABASE_URL")) {
   const secreta = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("CLAVE_SECRETA") || "";
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, secreta, { auth: { persistSession: false, autoRefreshToken: false } });
   const origenes = (Deno.env.get("ORIGENES") || "https://rubxy-space.github.io,http://localhost:8125").split(",").map((s) => s.trim());
-  Deno.serve(crearManejador(admin, configDesdeEntorno((k) => Deno.env.get(k)), origenes));
+  Deno.serve(crearManejador(admin, configDesdeEntorno((k) => Deno.env.get(k)), origenes, fetch, Deno.env.get("CLAVE_DIAGNOSTICO") || ""));
 }

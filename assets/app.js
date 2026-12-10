@@ -1334,6 +1334,7 @@
     "delsol": "DELSOL no ha respondido bien. Prueba otra vez en unos minutos.",
     "delsol-config": "La tarifa o el almacén guardados para DELSOL no son válidos.",
     "delsol-sin-articulos": "Todavía no está cargada la lista de artículos 55/.",
+    "delsol-vacio": "DELSOL está contestando sin datos. No se ha cambiado nada; se vuelve a probar en media hora.",
     "delsol-orden": "DELSOL no ha devuelto los clientes en orden. Avísame para cambiar la forma de leerlos.",
     "cliente-ajeno": "Ese cliente no está entre los tuyos en DELSOL. Búscalo en la lista de clientes.",
     "muchos-pedidos": "Has enviado muchos pedidos en la última hora. Espera un poco o avisa a Sebalcab.",
