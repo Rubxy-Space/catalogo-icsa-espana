@@ -200,3 +200,18 @@ esté en DELSOL. La tabla avisa de los artículos del pedido que no están enlaz
   `Authorization: Bearer <clave>` la función solo atiende `probar` y `estado`; `probar` devuelve las respuestas tal
   cual de DELSOL para un artículo y admite `ejercicio` para mirar otro año. Columnas `tarifa_leida` y `precio_t1`
   (esta solo con el secreto `DELSOL_COMPARAR=1`) para comprobar la tarifa.
+
+## Novedades ICSA: artículos nuevos de FactuSOL en el catálogo (10/12/2026)
+
+- La acción `nuevos` de `sincronizar-delsol` busca en DELSOL artículos 55/ que no estén en `articulos_delsol` y los
+  añade con `detectado`. Va sola cada 2 horas de lunes a viernes de 7 a 20 h (tarea `nuevos` de la lectura automática)
+  y el CEO la puede lanzar con «Buscar nuevos ahora» en Panel CEO › Productos. Unas 170 consultas, de 4 en 4.
+- Cómo busca: DELSOL da un registro por consulta, no admite `>`, `<` ni `%`, y la dirección entera no puede pasar de
+  unos 260 caracteres (filtro de 223 pasa, de 231 falla). Se pregunta por prefijos con `LEFT(CODART,n) = '55/C5' AND
+  CODART NOT IN (...)` sin pasar de 220 caracteres; los grupos grandes se parten. Probado con DELSOL simulado.
+- En la web: «Novedades ICSA» en el menú (con el número) mientras haya alguna sin colocar; se pueden pedir. En
+  Panel CEO › Productos, «Novedades en FactuSOL»: «Colocar en el catálogo» abre «Añadir producto» con el código 55/ y la
+  descripción ya puestos (falta familia, modelo, artículo y foto); «Descartar» la quita de novedades (`descartar_novedad`).
+  Un producto añadido con el código 55/ deja de ser novedad solo.
+- Diagnóstico: con `CLAVE_DIAGNOSTICO`, además de `probar`, `estado` y `nuevos`, la acción `consulta` lee F_ART con un
+  filtro cualquiera (solo lectura) para ver qué admite DELSOL.

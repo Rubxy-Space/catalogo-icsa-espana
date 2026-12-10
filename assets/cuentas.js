@@ -408,9 +408,13 @@
       { ref: "1150307043-", codigo: "55/H103070N", descripcion: "CILINDRO ICSA HS10 3070 NIQUEL (PRUEBA)", precio: 33.01, stock: 0, leido: hoy },
       { ref: "0149303013-", codigo: "55/14930L", descripcion: "CILINDRO 149 30-30 LATON (PRUEBA)", precio: 12.5, stock: 8, leido: hoy },
       { ref: "0149303013-", codigo: "55/14930LB", descripcion: "CILINDRO 149 30-30 LATON BLISTER (PRUEBA)", precio: 13.9, stock: -2, leido: hoy },
-      { ref: "", codigo: "55/GMKHS6", descripcion: "RECARGO POR SISTEMA GRAN MASTER (PRUEBA)", precio: 7.81, stock: -308, leido: hoy }
+      { ref: "", codigo: "55/GMKHS6", descripcion: "RECARGO POR SISTEMA GRAN MASTER (PRUEBA)", precio: 7.81, stock: -308, leido: hoy },
+      { ref: "", codigo: "55/HS6P9030N", descripcion: "CILINDRO ICSA HS6PRO 9030 NIQUEL (NOVEDAD DE PRUEBA)", precio: 41.2, stock: 12, leido: hoy, detectado: hoy, novedad: demoDescartadas["55/HS6P9030N"] ? "descartada" : "" },
+      { ref: "", codigo: "55/C59090L", descripcion: "CILINDRO ICSA C5 9090 LATON (NOVEDAD DE PRUEBA)", precio: null, stock: null, leido: null, detectado: hoy, novedad: demoDescartadas["55/C59090L"] ? "descartada" : "" }
     ]);
   };
+  var demoDescartadas = {};
+  API.descartarNovedad = function (codigo, descartar) { demoDescartadas[codigo] = !!descartar; return Promise.resolve({ codigo: codigo, novedad: descartar ? "descartada" : "" }); };
   // atajo del modo de prueba: abre la sesión de la cuenta inventada de ese rol sin escribir la contraseña
   API.entrarDemo = function (rol) {
     return leer().then(function () {
@@ -605,5 +609,6 @@
     API.buscarClientes = function (q) { return rpc("buscar_clientes", { p_q: q || "" }).then(function (l) { return l || []; }); };
     // precio y stock de los artículos enlazados con el catálogo: [{ ref, codigo, precio, stock, leido }]
     API.precios = function () { return rpc("precios_catalogo").then(function (l) { return l || []; }); };
+    API.descartarNovedad = function (codigo, descartar) { return rpc("descartar_novedad", { p_codigo: codigo, p_descartar: !!descartar }); };
   }
 })();

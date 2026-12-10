@@ -102,10 +102,38 @@
     FS = { cargado: true, por: {}, todos: l || [], leido: "" };
     FS.todos.forEach(function (a) {
       if (a.leido && a.leido > FS.leido) FS.leido = a.leido;
-      if (!a.ref) return;
-      var k = normCod(a.ref);
-      (FS.por[k] = FS.por[k] || []).push(a);
+      // por el código del catálogo con que está enlazado y por su propio código 55/ (productos añadidos con ese código)
+      [a.ref, a.codigo].forEach(function (c) {
+        if (!c) return;
+        var k = normCod(c), l2 = FS.por[k] = FS.por[k] || [];
+        if (l2.indexOf(a) < 0) l2.push(a);
+      });
     });
+    pintarNavNovedades();
+  }
+  function fsPorCodigo(cod) { return FS.todos.find(function (a) { return a.codigo === cod; }); }
+  // Novedades ICSA: artículos 55/ nuevos en FactuSOL que todavía no están en el catálogo ni se han descartado
+  function enCatalogo(cod) { var n = normCod(cod); return IDX.some(function (x) { return x.n === n; }); }
+  function novedades(conDescartadas) {
+    return FS.todos.filter(function (a) {
+      return a.detectado && !a.ref && !enCatalogo(a.codigo) && (conDescartadas || a.novedad !== "descartada");
+    }).sort(function (a, b) { return (b.detectado || "").localeCompare(a.detectado || "") || a.codigo.localeCompare(b.codigo); });
+  }
+  function pintarNavNovedades() {
+    var a = document.getElementById("nav-novedades");
+    if (!a) return;
+    var n = FS.cargado ? novedades().length : 0;
+    a.hidden = !n;
+    a.innerHTML = "Novedades ICSA <span class=\"nav__num\">" + n + "</span>";
+  }
+  function anadirFS(codigo) {
+    var a = fsPorCodigo(codigo);
+    if (!a) return;
+    var ya = lista.find(function (x) { return x.cod === codigo; });
+    if (ya) ya.cant++;
+    else lista.push({ cod: codigo, titulo: "Novedad ICSA", desc: a.descripcion, pid: "fs", vid: "", cant: 1 });
+    guardarLista(true);
+    avisar((ya ? "Una unidad más de " : "Añadido al pedido: ") + codigo);
   }
   function fichaDeRef(ref) {
     var n = normCod(ref);
@@ -352,7 +380,7 @@
     listaPie.hidden = false;
     listaCuerpo.innerHTML = '<h3 class="lista__sub">Referencias</h3>' + lista.map(function (x, n) {
       return '<div class="item">' +
-        '<div><a class="item__cod" href="#/p/' + esc(x.pid) + "/" + esc(x.vid) + "?ref=" + encodeURIComponent(x.cod) + '" data-cerrar>' + esc(x.cod) + "</a>" + fsHTML(x.cod) + "</div>" +
+        '<div><a class="item__cod" href="' + (x.pid === "fs" ? "#/novedades" : "#/p/" + esc(x.pid) + "/" + esc(x.vid) + "?ref=" + encodeURIComponent(x.cod)) + '" data-cerrar>' + esc(x.cod) + "</a>" + fsHTML(x.cod) + "</div>" +
         '<div class="item__cant">' +
         '<button class="icono-boton" type="button" data-cant="' + n + '" data-d="-1" aria-label="Quitar una unidad de ' + esc(x.cod) + '">' + ICO.menos + "</button>" +
         '<label class="oculto" for="cant-' + n + '">Cantidad de ' + esc(x.cod) + "</label>" +
@@ -489,10 +517,10 @@
   var navFam = document.getElementById("nav-familias");
   navFam.innerHTML = '<a href="#/">Todo</a>' + D.familias.map(function (f) {
     return '<a href="#/f/' + f.id + '">' + esc(CORTOS[f.id] || f.nombre) + "</a>";
-  }).join("") + '<a class="familias__compat" href="#/compatibilidades">Compatibilidades</a><a class="familias__compat" href="#/stock">Stock ICSA</a>';
+  }).join("") + '<a class="familias__compat" href="#/compatibilidades">Compatibilidades</a><a class="familias__compat" href="#/stock">Stock ICSA</a><a class="familias__compat familias__nuevo" id="nav-novedades" href="#/novedades" hidden>Novedades ICSA</a>';
   function marcarNav(famId) {
     Array.prototype.forEach.call(navFam.querySelectorAll("a"), function (a) {
-      var activo = famId === "compat" ? a.getAttribute("href") === "#/compatibilidades" : famId === "stock" ? a.getAttribute("href") === "#/stock"
+      var activo = famId === "compat" ? a.getAttribute("href") === "#/compatibilidades" : famId === "stock" ? a.getAttribute("href") === "#/stock" : famId === "novedades" ? a.getAttribute("href") === "#/novedades"
         : famId ? a.getAttribute("href") === "#/f/" + famId : a.getAttribute("href") === "#/";
       if (activo) { a.setAttribute("aria-current", "page"); a.scrollIntoView({ block: "nearest", inline: "nearest" }); }
       else a.removeAttribute("aria-current");
@@ -1224,6 +1252,37 @@
     document.getElementById("stock-tabla").innerHTML = tablaStockHTML();
   });
 
+  // ---- Novedades ICSA: artículos 55/ dados de alta en FactuSOL que aún no están en el catálogo
+  function vistaNovedades() {
+    marcarNav("novedades");
+    document.title = "Novedades ICSA · Catálogo General ICSA España";
+    if (!FS.cargado) {
+      app.innerHTML = '<div class="envoltura pagina"><h1>Novedades ICSA</h1><p class="cargando" role="status">' +
+        (CU.disponible ? "Cargando los artículos de FactuSOL…" : "Las novedades solo se ven con el servidor de cuentas conectado.") + "</p></div>";
+      return;
+    }
+    var l = novedades();
+    app.innerHTML = '<div class="envoltura pagina stock"><h1>Novedades ICSA</h1>' +
+      '<p class="pagina__sub">Artículos ICSA que se han dado de alta en FactuSOL y todavía no tienen su ficha en el catálogo. Se pueden pedir ya; ' +
+      "la foto y las medidas llegarán cuando Sebalcab los coloque en su familia.</p>" +
+      (l.length ? '<div class="tabla-caja"><table class="tabla tabla--stock"><thead><tr><th scope="col">Código FactuSOL</th><th scope="col">Descripción</th>' +
+        '<th scope="col" class="num">Precio</th><th scope="col" class="num">Stock</th><th scope="col">Alta</th></tr></thead><tbody>' +
+        l.map(function (a) {
+          return '<tr><td><span class="celda-codigo"><span class="mono">' + esc(a.codigo) + "</span>" +
+            '<button class="icono-boton" type="button" data-copiar="' + esc(a.codigo) + '" aria-label="Copiar código ' + esc(a.codigo) + '">' + ICO.copiar + "</button>" +
+            '<button class="icono-boton icono-boton--mas" type="button" data-anadir-fs="' + esc(a.codigo) + '" aria-label="Añadir ' + esc(a.codigo) + ' al pedido">' + ICO.mas + "</button></span></td>" +
+            '<td class="ancho">' + esc(a.descripcion) + '</td><td class="num">' + euro(a.precio) + "</td>" +
+            '<td class="num"><b class="' + (a.stock != null && a.stock <= 0 ? "fs__stock--no" : "") + '">' + unidades(a.stock) + "</b></td>" +
+            "<td>" + esc(fecha(a.detectado)) + "</td></tr>";
+        }).join("") + "</tbody></table></div>" : '<p class="sin-resultados">Ahora mismo no hay novedades: todos los artículos ICSA de FactuSOL están en el catálogo.</p>') + "</div>";
+  }
+  app.addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-anadir-fs]");
+    if (!b) return;
+    anadirFS(b.getAttribute("data-anadir-fs"));
+    b.classList.add("hecho"); b.innerHTML = ICO.hecho; setTimeout(function () { b.classList.remove("hecho"); b.innerHTML = ICO.mas; }, 1200);
+  });
+
   // ---- página del pedido (la abre Sebalcab desde el enlace del correo; solo lectura)
   function vistaPedido(token, ctrl) {
     marcarNav("__ninguna");
@@ -1241,7 +1300,11 @@
       var cod = it[0], cant = +it[1] || 0;
       uds += cant;
       var e = IDX.find(function (x) { return x.cod === cod && x.p.id === it[2]; }) || IDX.find(function (x) { return x.cod === cod; });
-      if (!e) return '<tr><td></td><td class="mono">' + esc(cod) + '</td><td colspan="2"><span class="fuera">No está en el catálogo actual</span></td><td class="num"><b>' + cant + "</b></td></tr>";
+      if (!e) {
+        var nv = fsPorCodigo(cod);
+        return '<tr><td></td><td class="mono">' + esc(cod) + (nv ? fsHTML(cod) : "") + '</td><td colspan="2">' +
+          (nv ? "<b>Novedad ICSA</b><br><small>" + esc(nv.descripcion) + "</small>" : '<span class="fuera">No está en el catálogo actual</span>') + '</td><td class="num"><b>' + cant + "</b></td></tr>";
+      }
       return '<tr><td><img class="pedido__foto" src="' + esc((e.v.foto || e.p.foto).mini) + '" alt=""></td>' +
         '<td><span class="celda-codigo"><a class="mono" href="' + hrefRef(e) + '">' + esc(cod) + "</a>" +
         '<button class="icono-boton no-imprimir" type="button" data-copiar="' + esc(cod) + '" aria-label="Copiar código ' + esc(cod) + '">' + ICO.copiar + "</button></span>" + fsHTML(cod) + "</td>" +
@@ -1478,7 +1541,7 @@
       if (!yoCta || yoCta.id !== id) return;
       ponerFS(l);
       if (est) repintarReferencias();
-      else if (estB || estS || estP) enrutar();
+      else if (estB || estS || estP || /^#\/(novedades|ceo\/productos)/.test(location.hash)) enrutar();
       if (lista.length) pintarLista();
     }, function () { fsDeCuenta = null; });
   }
@@ -2114,12 +2177,54 @@
       navCeo("productos") + avisoDemo() +
       '<p class="nota">' + ICO.info + "<span>Quitar un producto lo esconde del catálogo y del buscador para todos los comerciales. Se puede volver a poner cuando quieras. " +
       "Los productos que añades aquí se pueden editar o borrar.</span></p>" +
+      novedadesCeoHTML() +
       '<section class="ceo__bloque" aria-labelledby="t-prod"><h2 id="t-prod">Productos</h2>' +
       '<div class="ceo__filtros ceo__filtros--fila"><div class="campo campo--pedido"><label for="prod-fam">Familia</label><select id="prod-fam" data-prod-fam><option value="">Todas</option>' +
       D.familias.map(function (f) { return '<option value="' + esc(f.id) + '"' + (f.id === estProd.fam ? " selected" : "") + ">" + esc(f.nombre) + "</option>"; }).join("") + "</select></div>" +
       '<div class="campo campo--pedido"><label for="prod-q">Buscar</label><input id="prod-q" type="search" data-prod-q autocomplete="off" placeholder="Nombre, modelo o artículo" value="' + esc(estProd.q) + '"></div></div>' +
       '<div id="prod-tabla">' + tablaProductosHTML() + "</div></section></div>";
   }
+  // artículos nuevos en FactuSOL: colocarlos en el catálogo (con «Añadir producto» ya relleno) o descartarlos
+  function novedadesCeoHTML() {
+    var l = FS.cargado ? novedades(true) : [];
+    var pend = l.filter(function (a) { return a.novedad !== "descartada"; }), desc = l.filter(function (a) { return a.novedad === "descartada"; });
+    return '<section class="ceo__bloque" aria-labelledby="t-nov"><h2 id="t-nov">Novedades en FactuSOL</h2>' +
+      '<p class="plano-pie">Artículos ICSA (55/) dados de alta en FactuSOL que no están en el catálogo. Mientras tanto salen en «Novedades ICSA» y se pueden pedir. ' +
+      "Se buscan solos cada 2 horas de lunes a viernes.</p>" +
+      (!FS.cargado ? '<p class="cargando">Cargando…</p>' : !pend.length ? '<p class="vacio">No hay novedades pendientes.</p>' :
+        '<div class="tabla-caja"><table class="tabla tabla--cuentas"><thead><tr><th scope="col">Código</th><th scope="col">Descripción en FactuSOL</th><th scope="col" class="num">Precio</th>' +
+        '<th scope="col" class="num">Stock</th><th scope="col">Alta</th><th scope="col">Acciones</th></tr></thead><tbody>' +
+        pend.map(function (a) {
+          return '<tr><td class="mono">' + esc(a.codigo) + '</td><td class="ancho">' + esc(a.descripcion) + '</td><td class="num">' + euro(a.precio) + '</td><td class="num">' + unidades(a.stock) + "</td>" +
+            "<td>" + esc(fecha(a.detectado)) + '</td><td><div class="acciones-fila"><a class="boton boton--fila" href="#/ceo/producto/nuevo?fs=' + encodeURIComponent(a.codigo) + '">Colocar en el catálogo</a>' +
+            '<button class="boton boton--sec boton--fila" type="button" data-cta-novedad="' + esc(a.codigo) + '" data-descartar="1">Descartar</button></div></td></tr>';
+        }).join("") + "</tbody></table></div>") +
+      (desc.length ? '<details class="plano-pie"><summary>' + desc.length + (desc.length === 1 ? " descartada" : " descartadas") + "</summary><ul>" + desc.map(function (a) {
+        return "<li><span class=\"mono\">" + esc(a.codigo) + "</span> " + esc(a.descripcion) + ' <button class="enlace" type="button" data-cta-novedad="' + esc(a.codigo) + '" data-descartar="0">Volver a poner</button></li>';
+      }).join("") + "</ul></details>" : "") +
+      '<div class="form-acciones"><button class="boton boton--sec" type="button" data-cta-buscar-nuevos>Buscar nuevos ahora</button></div></section>';
+  }
+  app.addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-cta-novedad],[data-cta-buscar-nuevos]");
+    if (!b) return;
+    if (b.hasAttribute("data-cta-buscar-nuevos")) {
+      b.disabled = true; b.textContent = "Buscando en FactuSOL…";
+      CU.delsol("nuevos").then(function (r) {
+        fsDeCuenta = null; cargarFS();
+        avisar(r.nuevos && r.nuevos.length ? (r.nuevos.length === 1 ? "1 artículo nuevo: " : r.nuevos.length + " artículos nuevos: ") + r.nuevos.slice(0, 5).join(", ") : "No hay artículos nuevos en FactuSOL");
+        b.disabled = false; b.textContent = "Buscar nuevos ahora";
+      }, function (e) { b.disabled = false; b.textContent = "Buscar nuevos ahora"; avisar(msgError(e)); });
+      return;
+    }
+    var cod = b.getAttribute("data-cta-novedad"), descartar = b.getAttribute("data-descartar") === "1";
+    if (descartar && !window.confirm("¿Descartar " + cod + "? Dejará de salir en «Novedades ICSA». Seguirá en «Stock ICSA».")) return;
+    b.disabled = true;
+    CU.descartarNovedad(cod, descartar).then(function () {
+      var a = fsPorCodigo(cod); if (a) a.novedad = descartar ? "descartada" : "";
+      pintarNavNovedades(); productosCeo();
+      avisar(descartar ? "Descartada: " + cod : "Vuelve a novedades: " + cod);
+    }, function (e) { b.disabled = false; avisar(msgError(e)); });
+  });
   function cambiarProducto(b) {
     var id = b.getAttribute("data-cta-prod"), ocultar = b.getAttribute("data-ocultar") === "1", n = b.getAttribute("data-nombre");
     if (ocultar && !window.confirm("¿Quitar «" + n + "» del catálogo? Nadie lo verá hasta que lo vuelvas a poner.")) return;
@@ -2155,6 +2260,9 @@
       return;
     }
     var p = x && x.p, d = p ? { fam: p.fam, mod: p.mod, art: p.art, nombre: p.nombre, sub: p.sub, filas: p.variantes[0].filas.map(function (f) { return f[0] + "; " + f[1]; }).join("\n") } : { fam: estProd.fam };
+    // desde «Novedades en FactuSOL»: nombre y referencia con el código 55/ y la descripción tal cual de FactuSOL
+    var nov = !p && fsPorCodigo(new URLSearchParams((location.hash.split("?")[1]) || "").get("fs") || "");
+    if (nov) { d.nombre = nov.descripcion.slice(0, 80); d.filas = nov.codigo + "; " + nov.descripcion; }
     P_SPEC[0].ops = D.familias.map(function (f) { return [f.id, f.nombre]; });
     document.title = (p ? "Editar " + p.nombre : "Añadir producto") + " · Panel CEO · Catálogo General ICSA España";
     app.innerHTML = '<div class="envoltura pagina ceo"><nav class="migas" aria-label="Ruta"><a href="#/ceo/productos">Productos</a> › ' + (p ? esc(p.nombre) : "Añadir producto") + "</nav>" +
@@ -2348,6 +2456,7 @@
     else if (seg[0] === "compatibilidades") vistaCompat(params.get("q"), params.get("m"));
     else if (seg[0] === "pedido") vistaPedido(seg[1], seg[2]);
     else if (seg[0] === "stock") vistaStock(params.get("q"));
+    else if (seg[0] === "novedades") vistaNovedades();
     else if (seg[0] === "buscar" && seg[1]) vistaBusqueda(seg.slice(1).join("/"));
     else { est = null; portada = true; vistaInicio(); }
     // la portada ya dice «Venta exclusivamente a profesionales» bajo el título: sin franja arriba

@@ -681,3 +681,7 @@ textarea.mono { font-family: var(--mono); font-size: 13px; }
   .tabla--stock .celda-codigo .mono { min-width: 0; font-size: 12px; }
   .tabla--stock .icono-boton { display: none; }
 }
+
+/* Novedades ICSA */
+.familias a.familias__nuevo { background: rgba(255,255,255,.14); border-radius: 999px; }
+.nav__num { display: inline-block; min-width: 1.5em; padding: 0 5px; margin-left: 4px; border-radius: 999px; background: #fff; color: var(--azul); font-size: 12px; text-align: center; }

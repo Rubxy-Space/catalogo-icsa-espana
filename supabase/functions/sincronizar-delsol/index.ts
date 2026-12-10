@@ -9,6 +9,7 @@
 //   · probar: entra en DELSOL y lee un artículo, para ver que todo responde y qué columnas trae;
 //   · sincronizar: lee precio y stock de un tramo de artículos (desde, cuantos) y dice por dónde seguir;
 //   · clientes: lee los clientes de DELSOL (F_CLI, solo lectura) por orden de código y guarda lo justo para el pedido;
+//   · nuevos: busca en DELSOL artículos 55/ que no estén en la lista y los añade (salen en «Novedades ICSA»);
 //   · automatico: la llama pg_cron cada 5 minutos con la cabecera x-cron-clave (migración 20261209100000). Precios y
 //     stock una vez por hora de lunes a viernes de 7 a 20 h, clientes cada noche de 1 a 5 h (hora de Madrid); lo que no
 //     cabe en una llamada sigue en la siguiente.
@@ -48,6 +49,7 @@ const TIEMPO_MAX = 110_000;
 export const AUTO = {
   precios: { dias: [1, 2, 3, 4, 5], desde: 7, hasta: 20, cada: 55 * 60_000 },
   clientes: { dias: [0, 1, 2, 3, 4, 5, 6], desde: 1, hasta: 5, cada: 20 * 3600_000 },
+  nuevos: { dias: [1, 2, 3, 4, 5], desde: 7, hasta: 20, cada: 2 * 3600_000 },
   ocupada: 4 * 60_000,     // una llamada que lleva más de esto se da por muerta
   reintento: 30 * 60_000,  // tras un error, se espera esto antes de volver a probar
 };
@@ -57,7 +59,7 @@ export function horaMadrid(d: Date) {
   return { dia, hora: Number(p.find((x) => x.type === "hour")!.value) };
 }
 // ¿toca empezar una lectura nueva de esta tarea?
-export function tocaEmpezar(tarea: "precios" | "clientes", terminada: string | null, ahora: Date) {
+export function tocaEmpezar(tarea: "precios" | "clientes" | "nuevos", terminada: string | null, ahora: Date) {
   const a = AUTO[tarea], m = horaMadrid(ahora);
   if (!a.dias.includes(m.dia) || m.hora < a.desde || m.hora >= a.hasta) return false;
   return !terminada || ahora.getTime() - Date.parse(terminada) >= a.cada;
@@ -116,6 +118,86 @@ function numero(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null;
   const n = typeof v === "number" ? v : Number(String(v).replace(",", "."));
   return Number.isFinite(n) ? n : null;
+}
+
+// ---- artículos 55/ nuevos en DELSOL
+// La API devuelve un registro por consulta, no admite «>», «<» ni «%» en la dirección y corta los filtros de más de
+// unos 229 caracteres (probado el 10/12/2026: 223 pasa, 231 da error 400). Para encontrar los que faltan se pregunta por
+// grupos de prefijo: «uno que empiece por 55/C5 y no sea ninguno de estos». Si la lista no cabe, el grupo se parte por el
+// carácter siguiente, y los que empiezan por el prefijo pero por ningún subgrupo conocido se buscan aparte (con
+// NOT IN si cabe y, si no, letra a letra). Cada registro nuevo se suma a los conocidos y se vuelve a preguntar.
+const LIM_FILTRO = 220; // la dirección entera («/admin/LeerRegistro/2026/F_ART/» + filtro) no puede pasar de unos 260
+const ALFABETO = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ./-";
+const sqlTxt = (t: string) => "'" + t.replace(/'/g, "''") + "'";
+export async function buscarNuevos(
+  leer: (filtro: string) => Promise<Fila | null>, conocidos: string[], limiteMs = TIEMPO_MAX, maxNuevos = 200, enParalelo = EN_PARALELO,
+): Promise<{ nuevos: Fila[]; consultas: number; cortado: boolean; avisos: string[] }> {
+  const C = T.articulo.codigo, t0 = Date.now();
+  const sabe = new Set(conocidos.map((c) => c.toUpperCase()));
+  const nuevos: Fila[] = [], avisos: string[] = [];
+  let consultas = 0, cortado = false;
+  const izq = (n: number) => "LEFT(" + C + "," + n + ")";
+  const lista = (l: string[]) => "(" + l.map(sqlTxt).join(",") + ")";
+  const prefijo = (p: string) => izq(p.length) + " = " + sqlTxt(p);
+  // pregunta con el filtro hasta que no salga ninguno
+  async function vaciar(filtro: () => string, alEncontrar: (cod: string) => void) {
+    for (;;) {
+      if (Date.now() - t0 > limiteMs || nuevos.length >= maxNuevos) { cortado = true; return; }
+      const f0 = filtro();
+      if (f0.length > LIM_FILTRO) return; // ha crecido con lo encontrado: el resto lo sigue el subgrupo
+      consultas++;
+      const f = await leer(f0);
+      if (!f) return;
+      const cod = String(f[C] ?? "").trim(), U = cod.toUpperCase();
+      if (!cod || !U.startsWith("55/") || sabe.has(U)) {
+        avisos.push("respuesta inesperada con " + f0.slice(0, 80) + ": " + cod);
+        return; // DELSOL devuelve algo que no cuadra con el filtro: se deja este grupo para no dar vueltas
+      }
+      sabe.add(U); nuevos.push(f); alEncontrar(U);
+    }
+  }
+  const pila: string[] = ["55/"];
+  async function grupo(p: string) {
+    const n = p.length;
+    const dentro = [...sabe].filter((c) => c.startsWith(p));
+    const simple = () => prefijo(p) + (dentro.length ? " AND " + C + " NOT IN " + lista(dentro) : "");
+    if (simple().length <= LIM_FILTRO || n >= 40) {
+      await vaciar(simple, (c) => { dentro.push(c); if (simple().length > LIM_FILTRO) pila.push(p); });
+      return;
+    }
+    const hijos = [...new Set(dentro.filter((c) => c.length > n).map((c) => c.slice(0, n + 1)))];
+    const exactos = dentro.filter((c) => c.length === n);
+    hijos.forEach((h) => pila.push(h));
+    // el propio prefijo como código completo
+    if (!exactos.length) await vaciar(() => C + " = " + sqlTxt(p), (c) => exactos.push(c));
+    const otros = () => prefijo(p) + " AND " + izq(n + 1) + " NOT IN " + lista(hijos) + (exactos.length ? " AND " + C + " NOT IN " + lista(exactos) : "");
+    const nuevoHijo = (c: string) => { if (c.length > n && !hijos.includes(c.slice(0, n + 1))) { hijos.push(c.slice(0, n + 1)); pila.push(c.slice(0, n + 1)); } };
+    if (otros().length <= LIM_FILTRO) await vaciar(otros, nuevoHijo);
+    else {
+      // letra a letra: los subgrupos que no se conocen
+      for (const ch of ALFABETO) {
+        const h = p + ch;
+        if (hijos.includes(h)) continue;
+        await vaciar(() => prefijo(h), (c) => { nuevoHijo(c); });
+      }
+    }
+  }
+  let activos = 0;
+  async function trabajador() {
+    for (;;) {
+      if (cortado) return;
+      const p = pila.pop();
+      if (p === undefined) {
+        if (!activos) return;
+        await new Promise((r) => setTimeout(r, 20));
+        continue;
+      }
+      activos++;
+      try { await grupo(p); } finally { activos--; }
+    }
+  }
+  await Promise.all(Array.from({ length: enParalelo }, trabajador));
+  return { nuevos, consultas, cortado, avisos };
 }
 
 // cliente mínimo de la API DELSOL: Autenticar y LeerRegistro, con el token renovado cuando caduca
@@ -256,6 +338,7 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
         conPareja: await contar((q) => q.neq("ref_catalogo", "")),
         leidos: await contar((q) => q.not("leido", "is", null)),
         ultima: (data && data[0]) || null,
+        novedades: (await admin.from("articulos_delsol").select("codigo", { count: "exact", head: true }).not("detectado", "is", null).eq("ref_catalogo", "").eq("novedad", "")).count || 0,
         auto: ((await admin.from("sincronizacion_auto").select("tarea, terminada, siguiente, error, fallo")).data || []),
       };
     },
@@ -362,6 +445,38 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
     },
   };
 
+  // artículos 55/ que están en DELSOL y no en la lista: se añaden con su descripción y la fecha en que se vieron
+  ACCIONES.nuevos = async function (_b, ceo) {
+    sinConfig();
+    const api = clienteDelsol(cfg, pedir);
+    await api.autenticar();
+    const { data, error } = await admin.from("articulos_delsol").select("codigo");
+    if (error) throw error;
+    const conocidos = ((data || []) as Fila[]).map((x) => String(x.codigo));
+    let r;
+    try {
+      r = await buscarNuevos((f) => api.leer(T.articulo.tabla, f), conocidos);
+    } catch (e) {
+      if (e instanceof Fallo && e.codigo === "delsol") throw new Fallo("delsol-nuevos", 502, e.detalle);
+      throw e;
+    }
+    const ahora = new Date().toISOString(), guardados: string[] = [], raros: string[] = [];
+    for (const f of r.nuevos) {
+      const codigo = String(f[T.articulo.codigo]).trim();
+      if (!RE_ICSA.test(codigo)) { raros.push(codigo); continue; }
+      const { error: e2 } = await admin.from("articulos_delsol").upsert({
+        codigo, descripcion: texto(f[T.articulo.descripcion], 120), detectado: ahora, novedad: "",
+      }, { onConflict: "codigo", ignoreDuplicates: true });
+      if (e2) throw e2;
+      guardados.push(codigo);
+    }
+    await admin.from("sincronizaciones").insert({
+      fin: new Date().toISOString(), por: String(ceo.email), leidos: guardados.length, errores: raros.length,
+      mensaje: "nuevos: " + (guardados.length ? guardados.join(", ").slice(0, 400) : "ninguno") + " (" + r.consultas + " consultas" + (r.cortado ? ", cortado" : "") + ")",
+    });
+    return { nuevos: guardados, raros, consultas: r.consultas, cortado: r.cortado, avisos: r.avisos.slice(0, 5) };
+  };
+
   // clientes de DELSOL, de código en código («CODCLI > último»), en tramos si no da tiempo
   ACCIONES.clientes = async function (b, ceo) {
     sinConfig();
@@ -462,7 +577,7 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
     const de = (t: string) => filas.find((f) => f.tarea === t);
     const enCurso = filas.find((f) => f.siguiente);
     const tarea = enCurso ? String(enCurso.tarea)
-      : (["precios", "clientes"] as const).find((t) => de(t) && tocaEmpezar(t, (de(t)!.terminada as string) || null, ahora));
+      : (["nuevos", "precios", "clientes"] as const).find((t) => de(t) && tocaEmpezar(t, (de(t)!.terminada as string) || null, ahora));
     if (!tarea) return { hecho: "nada" };
     const f = de(tarea)!;
     if (f.fallo && ahora.getTime() - Date.parse(String(f.fallo)) < AUTO.reintento) return { hecho: "esperando tras un error" };
@@ -475,7 +590,10 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
     const seguir = (f.siguiente || null) as Datos | null;
     try {
       let siguiente: Datos | null;
-      if (tarea === "precios") {
+      if (tarea === "nuevos") {
+        await ACCIONES.nuevos({}, SISTEMA);
+        siguiente = null;
+      } else if (tarea === "precios") {
         const x = await ACCIONES.sincronizar({ desde: seguir ? seguir.desde : 0, cuantos: 500 }, SISTEMA) as { siguiente: number | null };
         siguiente = x.siguiente === null ? null : { desde: x.siguiente };
       } else {
@@ -518,7 +636,14 @@ export function crearManejador(admin: any, cfg: ConfigDelsol, origenes: string[]
       let b: Datos;
       if (claveSecreta && token === claveSecreta) {
         try { b = await req.json(); } catch { throw new Fallo("datos"); }
-        if (b.accion !== "probar" && b.accion !== "estado") throw new Fallo("permiso", 403);
+        if (b.accion === "consulta") {
+          // solo lectura de F_ART con un filtro, para ver qué admite DELSOL
+          sinConfig();
+          const api = clienteDelsol(cfg, pedir); await api.autenticar();
+          try { return responder({ ok: true, datos: await api.leer(T.articulo.tabla, String(b.filtro || "")) }); }
+          catch (e) { return responder({ ok: false, codigo: e instanceof Fallo ? e.codigo : "error", detalle: e instanceof Fallo ? e.detalle.slice(0, 120) : String(e) }); }
+        }
+        if (b.accion !== "probar" && b.accion !== "estado" && b.accion !== "nuevos") throw new Fallo("permiso", 403);
         return responder({ ok: true, datos: await ACCIONES[String(b.accion)](b, SISTEMA) });
       }
       const { data: u, error } = token ? await admin.auth.getUser(token) : { data: null, error: true };
