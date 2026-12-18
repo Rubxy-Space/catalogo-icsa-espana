@@ -215,3 +215,10 @@ esté en DELSOL. La tabla avisa de los artículos del pedido que no están enlaz
   Un producto añadido con el código 55/ deja de ser novedad solo.
 - Diagnóstico: con `CLAVE_DIAGNOSTICO`, además de `probar`, `estado` y `nuevos`, la acción `consulta` lee F_ART con un
   filtro cualquiera (solo lectura) para ver qué admite DELSOL.
+
+## DELSOL ya no acepta «/» en el filtro (18/12/2026)
+
+- Desde mediados de diciembre, un filtro con «/» (todos los códigos 55/…) vuelve vacío. Precio y stock se siguen leyendo
+  con el plan B que ya existía (LIKE con «_» en lugar de «/»). La búsqueda de novedades ahora compara el código sin
+  barras: REPLACE(CODART,CHAR(47),'') = '55101E33'. Primera búsqueda tras el arreglo: 122 artículos 55/ que estaban en
+  FactuSOL y no en la lista (357 consultas). La clave de diagnóstico se volvió a generar (la copia local se perdió).

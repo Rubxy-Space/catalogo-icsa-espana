@@ -121,26 +121,29 @@ function numero(v: unknown): number | null {
 }
 
 // ---- artículos 55/ nuevos en DELSOL
-// La API devuelve un registro por consulta, no admite «>», «<» ni «%» en la dirección y corta los filtros de más de
-// unos 229 caracteres (probado el 10/12/2026: 223 pasa, 231 da error 400). Para encontrar los que faltan se pregunta por
-// grupos de prefijo: «uno que empiece por 55/C5 y no sea ninguno de estos». Si la lista no cabe, el grupo se parte por el
-// carácter siguiente, y los que empiezan por el prefijo pero por ningún subgrupo conocido se buscan aparte (con
-// NOT IN si cabe y, si no, letra a letra). Cada registro nuevo se suma a los conocidos y se vuelve a preguntar.
+// La API devuelve un registro por consulta, no admite «>», «<» ni «%» en la dirección, corta los filtros de más de unos
+// 229 caracteres (probado el 10/12/2026: 223 pasa, 231 da error 400) y desde mediados de diciembre de 2026 tampoco
+// acepta «/» dentro del filtro. Por eso se compara el código sin barras: REPLACE(CODART,CHAR(47),'') («55101E33»).
+// Se pregunta por grupos de prefijo: «uno que empiece por 55C5 y no sea ninguno de estos». Si la lista no cabe, el
+// grupo se parte por el carácter siguiente, y los que empiezan por el prefijo pero por ningún subgrupo conocido se
+// buscan aparte (con NOT IN si cabe y, si no, letra a letra). Cada registro nuevo se suma a los conocidos y se vuelve
+// a preguntar. Los que empiezan por «55» sin barra (no son ICSA) se apuntan como conocidos pero no se devuelven.
 const LIM_FILTRO = 220; // la dirección entera («/admin/LeerRegistro/2026/F_ART/» + filtro) no puede pasar de unos 260
-const ALFABETO = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ./-";
+const ALFABETO = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.-";
 const sqlTxt = (t: string) => "'" + t.replace(/'/g, "''") + "'";
+export const sinBarra = (c: string) => c.toUpperCase().replace(/\//g, "");
 export async function buscarNuevos(
   leer: (filtro: string) => Promise<Fila | null>, conocidos: string[], limiteMs = TIEMPO_MAX, maxNuevos = 200, enParalelo = EN_PARALELO,
 ): Promise<{ nuevos: Fila[]; consultas: number; cortado: boolean; avisos: string[] }> {
   const C = T.articulo.codigo, t0 = Date.now();
-  const sabe = new Set(conocidos.map((c) => c.toUpperCase()));
+  const N = "REPLACE(" + C + ",CHAR(47),'')";
+  const sabe = new Set(conocidos.map(sinBarra));
   const nuevos: Fila[] = [], avisos: string[] = [];
   let consultas = 0, cortado = false;
-  const izq = (n: number) => "LEFT(" + C + "," + n + ")";
+  const izq = (n: number) => "LEFT(" + N + "," + n + ")";
   const lista = (l: string[]) => "(" + l.map(sqlTxt).join(",") + ")";
   const prefijo = (p: string) => izq(p.length) + " = " + sqlTxt(p);
-  // pregunta con el filtro hasta que no salga ninguno
-  async function vaciar(filtro: () => string, alEncontrar: (cod: string) => void) {
+  async function vaciar(filtro: () => string, alEncontrar: (k: string) => void) {
     for (;;) {
       if (Date.now() - t0 > limiteMs || nuevos.length >= maxNuevos) { cortado = true; return; }
       const f0 = filtro();
@@ -148,19 +151,21 @@ export async function buscarNuevos(
       consultas++;
       const f = await leer(f0);
       if (!f) return;
-      const cod = String(f[C] ?? "").trim(), U = cod.toUpperCase();
-      if (!cod || !U.startsWith("55/") || sabe.has(U)) {
+      const cod = String(f[C] ?? "").trim(), k = sinBarra(cod);
+      if (!cod || !k.startsWith("55") || sabe.has(k)) {
         avisos.push("respuesta inesperada con " + f0.slice(0, 80) + ": " + cod);
         return; // DELSOL devuelve algo que no cuadra con el filtro: se deja este grupo para no dar vueltas
       }
-      sabe.add(U); nuevos.push(f); alEncontrar(U);
+      sabe.add(k);
+      if (cod.toUpperCase().startsWith("55/")) nuevos.push(f);
+      alEncontrar(k);
     }
   }
-  const pila: string[] = ["55/"];
+  const pila: string[] = ["55"];
   async function grupo(p: string) {
     const n = p.length;
     const dentro = [...sabe].filter((c) => c.startsWith(p));
-    const simple = () => prefijo(p) + (dentro.length ? " AND " + C + " NOT IN " + lista(dentro) : "");
+    const simple = () => prefijo(p) + (dentro.length ? " AND " + N + " NOT IN " + lista(dentro) : "");
     if (simple().length <= LIM_FILTRO || n >= 40) {
       await vaciar(simple, (c) => { dentro.push(c); if (simple().length > LIM_FILTRO) pila.push(p); });
       return;
@@ -168,13 +173,11 @@ export async function buscarNuevos(
     const hijos = [...new Set(dentro.filter((c) => c.length > n).map((c) => c.slice(0, n + 1)))];
     const exactos = dentro.filter((c) => c.length === n);
     hijos.forEach((h) => pila.push(h));
-    // el propio prefijo como código completo
-    if (!exactos.length) await vaciar(() => C + " = " + sqlTxt(p), (c) => exactos.push(c));
-    const otros = () => prefijo(p) + " AND " + izq(n + 1) + " NOT IN " + lista(hijos) + (exactos.length ? " AND " + C + " NOT IN " + lista(exactos) : "");
+    if (!exactos.length) await vaciar(() => N + " = " + sqlTxt(p), (c) => exactos.push(c));
+    const otros = () => prefijo(p) + " AND " + izq(n + 1) + " NOT IN " + lista(hijos) + (exactos.length ? " AND " + N + " NOT IN " + lista(exactos) : "");
     const nuevoHijo = (c: string) => { if (c.length > n && !hijos.includes(c.slice(0, n + 1))) { hijos.push(c.slice(0, n + 1)); pila.push(c.slice(0, n + 1)); } };
     if (otros().length <= LIM_FILTRO) await vaciar(otros, nuevoHijo);
     else {
-      // letra a letra: los subgrupos que no se conocen
       for (const ch of ALFABETO) {
         const h = p + ch;
         if (hijos.includes(h)) continue;
